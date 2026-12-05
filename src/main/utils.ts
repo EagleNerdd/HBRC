@@ -3,6 +3,27 @@ import path from 'path';
 
 let _isDebuging = false;
 
+// Set once the app starts quitting (app.quit(), the Quit menu, a relaunch, SIGTERM): a window that hides instead of
+// closing must then let the close through, or it cancels the quit and the process stays alive
+let _isQuitting = false;
+app.on('before-quit', () => {
+  _isQuitting = true;
+});
+
+// A page's beforeunload handler (web apps use them to warn before leaving) cancels the close of its window, and
+// with it the quit, unless the unload is let through
+app.on('web-contents-created', (_, contents) => {
+  contents.on('will-prevent-unload', (event) => {
+    if (_isQuitting) {
+      event.preventDefault();
+    }
+  });
+});
+
+const isAppQuitting = () => {
+  return _isQuitting;
+};
+
 const setDebugging = (val: boolean) => {
   _isDebuging = val;
 };
@@ -73,4 +94,4 @@ const getLatestUserAgent = (os: string, browser: string) => {
   return null;
 };
 
-export { getDataPath, getLogFilePath, isDebugging, setDebugging, getLatestUserAgent, updateUserAgents };
+export { getDataPath, getLogFilePath, isAppQuitting, isDebugging, setDebugging, getLatestUserAgent, updateUserAgents };
