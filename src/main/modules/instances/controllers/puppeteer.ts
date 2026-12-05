@@ -259,6 +259,12 @@ export class PuppeteerInstanceController extends BasePuppeteerInstanceController
       executablePath: process.env.CHROME_PATH ?? executablePath('chrome'),
       args,
       defaultViewport: null,
+      // Puppeteer's own handlers would take these signals over from Electron, which quits the app on them: on
+      // SIGTERM they only close this browser, and the app keeps running. The browser is still killed when the
+      // app exits
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
     });
 
     const pages = await browser.pages();
