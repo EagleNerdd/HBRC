@@ -36,7 +36,7 @@ import { getComputerName } from '@shared/utils/node';
 import { initMenuForMainWindow } from '../menu';
 import { HBRCAppInfo, HBRCApplication, HBRCAppOptions } from './base';
 import { createLogger, Logger, setLoggerLevel } from '@main/logging';
-import { isDebugging, setDebugging, updateUserAgents } from '@main/utils';
+import { isAppQuitting, isDebugging, setDebugging, updateUserAgents } from '@main/utils';
 
 class Application implements HBRCApplication {
   private events: ClientEvents;
@@ -294,11 +294,76 @@ class Application implements HBRCApplication {
     if (!port) {
       throw new Error('Please call initialize before calling connect.');
     }
+    this.browser = await this.connectPuppeteer(port);
+  }
+
+  private async connectPuppeteer(port: string): Promise<Browser> {
     const debuggerUrl = await retry(() => this.getAppDebuggerUrl(port));
-    this.browser = await puppeteer.connect({
+    const connecting = puppeteer.connect({
       browserWSEndpoint: debuggerUrl,
       defaultViewport: null,
     });
+    // connect() never settles if the socket closes while it waits for the pages to attach, which would stall the
+    // reconnect loop for good: give up on it after a while, and close it if it finishes later
+    let timer: NodeJS.Timeout | undefined;
+    let browser: Browser;
+    try {
+      browser = await Promise.race([
+        connecting,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Timed out connecting to the app browser')), 60_000);
+        }),
+      ]);
+    } catch (e) {
+      connecting.then((late) => late.disconnect()).catch(() => undefined);
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+    browser.once('disconnected', () => void this.reconnectPuppeteer(port));
+    if (!browser.connected) {
+      // Dropped before the listener was there: it will not fire, so fail this attempt
+      throw new Error('The app browser connection closed while connecting');
+    }
+    return browser;
+  }
+
+  /**
+   * The connection to the app's own DevTools endpoint can drop (seen after the machine slept). Every page of an
+   * Integrated (electron) instance belongs to it: they all go stale ("Attempted to use detached Frame") and new
+   * windows cannot be found, so connect again and move the instances to the new connection.
+   */
+  private async reconnectPuppeteer(port: string) {
+    if (isAppQuitting()) return;
+    this.logger.warn('puppeteer lost its connection to the app, reconnecting');
+    let browser: Browser;
+    try {
+      // Keep trying while the app runs: without the connection no Integrated instance works
+      browser = await retry(
+        async (bail) => {
+          if (isAppQuitting()) {
+            bail(new Error('The app is quitting'));
+            return undefined;
+          }
+          return await this.connectPuppeteer(port);
+        },
+        {
+          forever: true,
+          maxTimeout: 60_000,
+          onRetry: (e) => this.logger.warn('puppeteer reconnect attempt failed', { error: e }),
+        }
+      );
+    } catch (e) {
+      this.logger.info('puppeteer reconnect stopped', { error: e });
+      return;
+    }
+    if (!browser.connected) {
+      // Dropped again after connecting: its own disconnected listener reconnects
+      return;
+    }
+    this.browser = browser;
+    this.logger.info('puppeteer reconnected to the app');
+    await this.instanceManager.setBrowser(browser);
   }
 
   private async getAppDebuggerUrl(port: string): Promise<string> {
@@ -308,12 +373,18 @@ class Application implements HBRCApplication {
   }
 
   sendMainWindowEvent(event: string, data?: any) {
-    if (this.mainWindow) {
+    // Instances still report their state while they stop on quit, after the window is gone; sending then throws,
+    // and Electron's error dialog for it would keep the app from exiting
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send(event, data);
     }
   }
 
   async initElectronApp() {
+    // Tunnel clients run as child processes, which outlive the app unless stopped
+    this.eApp.on('will-quit', () => {
+      void this.tunnelManager?.stop();
+    });
     await this.eApp.whenReady();
     registerIPCs(this);
     const mainWindow = await makeAppSetup(() => {

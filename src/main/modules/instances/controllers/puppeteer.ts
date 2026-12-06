@@ -11,7 +11,7 @@ import { randomString } from '@shared/utils/random';
 export abstract class BasePuppeteerInstanceController extends BaseBrowserInstanceController {
   public static readonly PageLoadTimeout = 300_000;
 
-  private logger: Logger;
+  protected logger: Logger;
   protected browser?: Browser | BrowserContext;
   protected activeJobs: Map<string, JobState> = new Map();
   protected supportedEvalCommands: Set<string> = new Set(['addJob', 'browserEvalOnNewDocument']);
@@ -156,10 +156,15 @@ export abstract class BasePuppeteerInstanceController extends BaseBrowserInstanc
 
       if (jobState.failures >= jobState.failureThreshold!) {
         this.logger.warn(`Job [${config.id}] reached failure threshold! Action: ${jobState.onFail}`);
+        // Called from a timer: an error here would be an unhandled rejection
         if (jobState.onFail === 'restart') {
-          return this.restart();
+          return this.restart().catch((e) =>
+            this.logger.error(`Job [${config.id}] could not restart the instance`, { error: e, sessionId: this.instance.sessionId })
+          );
         } else if (jobState.onFail === 'stop') {
-          return this.closeWindow();
+          return this.closeWindow().catch((e) =>
+            this.logger.error(`Job [${config.id}] could not stop the instance`, { error: e, sessionId: this.instance.sessionId })
+          );
         }
       }
 
@@ -259,6 +264,12 @@ export class PuppeteerInstanceController extends BasePuppeteerInstanceController
       executablePath: process.env.CHROME_PATH ?? executablePath('chrome'),
       args,
       defaultViewport: null,
+      // Puppeteer's own handlers would take these signals over from Electron, which quits the app on them: on
+      // SIGTERM they only close this browser, and the app keeps running. The browser is still killed when the
+      // app exits
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
     });
 
     const pages = await browser.pages();

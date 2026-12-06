@@ -7,7 +7,7 @@ import {
   MqttTransporterOptions,
   Transporter,
 } from '../backend';
-import { Logger } from '@main/logging';
+import { createLogger, Logger } from '@main/logging';
 import { ClientEvents } from 'main/modules/events';
 import { TransporterStatus } from 'shared/types/transporter';
 
@@ -42,7 +42,7 @@ export interface TransporterMessaging {
 export class BaseTransporterManager implements TransporterManager {
   protected transporters: { [key: string]: Transporter } = {};
   protected defaultTransporterStatus: TransporterStatus = 'disconnected';
-  protected logger: Logger;
+  protected logger: Logger = createLogger('transporter.manager');
 
   constructor(protected readonly clientEvents: ClientEvents) {
     this.clientEvents.onTransporterStatusChanged.listen((status) => {
