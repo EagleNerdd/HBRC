@@ -1,6 +1,8 @@
 import axios, { AxiosInstance } from 'axios';
 import { BaseTransporter, BaseTransporterOptions } from './base';
 
+const DEFAULT_TIMEOUT_SECONDS = 30;
+
 export type HttpTransporterOptions = {
   puller?: {
     url: string;
@@ -13,6 +15,9 @@ export type HttpTransporterOptions = {
     params?: Record<string, string>;
     headers?: Record<string, string>;
   };
+  // Time limit of each request, in seconds. Without one, a request that never gets an answer holds up every
+  // message queued after it
+  timeoutSeconds?: number;
 } & BaseTransporterOptions;
 
 export class HttpTransporter extends BaseTransporter {
@@ -24,11 +29,13 @@ export class HttpTransporter extends BaseTransporter {
     protected readonly options: HttpTransporterOptions
   ) {
     super(name, options);
+    const timeout = this.getTimeoutSeconds() * 1000;
     if (options.puller) {
       this.puller = axios.create({
         baseURL: options.puller.url,
         params: options.puller.params,
         headers: options.puller.headers,
+        timeout,
       });
     }
     if (options.pusher) {
@@ -36,8 +43,24 @@ export class HttpTransporter extends BaseTransporter {
         baseURL: options.pusher.url,
         params: options.pusher.params,
         headers: options.pusher.headers,
+        timeout,
       });
     }
+  }
+
+  private getTimeoutSeconds(): number {
+    const { timeoutSeconds } = this.options;
+    if (timeoutSeconds === undefined) {
+      return DEFAULT_TIMEOUT_SECONDS;
+    }
+    if (typeof timeoutSeconds !== 'number' || !Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0) {
+      this.logger.warn('invalid timeoutSeconds, using the default', {
+        timeoutSeconds,
+        default: DEFAULT_TIMEOUT_SECONDS,
+      });
+      return DEFAULT_TIMEOUT_SECONDS;
+    }
+    return timeoutSeconds;
   }
 
   protected _disconnect(): void {
