@@ -4,7 +4,7 @@ import { BrowserInstance } from '@shared/types';
 import { ClientEvents } from '@main/modules/events';
 import { TransporterMessaging } from '@main/modules/transporters';
 import { BasePuppeteerInstanceController } from './puppeteer';
-import { getLatestUserAgent, isDebugging } from '@main/utils';
+import { getLatestUserAgent, isAppQuitting, isDebugging } from '@main/utils';
 import { randomString } from '@shared/utils/random';
 
 export class ElectronInstanceController extends BasePuppeteerInstanceController {
@@ -58,6 +58,7 @@ export class ElectronInstanceController extends BasePuppeteerInstanceController 
 
     if (hideOnClose) {
       window.on('close', (e) => {
+        if (isAppQuitting()) return;
         e.preventDefault();
         window.hide();
       });

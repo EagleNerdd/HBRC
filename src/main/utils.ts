@@ -3,6 +3,17 @@ import path from 'path';
 
 let _isDebuging = false;
 
+// Set once the app starts quitting (main/index.ts sets it on before-quit)
+let _isQuitting = false;
+
+const setAppQuitting = (val: boolean) => {
+  _isQuitting = val;
+};
+
+const isAppQuitting = () => {
+  return _isQuitting;
+};
+
 const setDebugging = (val: boolean) => {
   _isDebuging = val;
 };
@@ -73,4 +84,13 @@ const getLatestUserAgent = (os: string, browser: string) => {
   return null;
 };
 
-export { getDataPath, getLogFilePath, isDebugging, setDebugging, getLatestUserAgent, updateUserAgents };
+export {
+  getDataPath,
+  getLogFilePath,
+  isAppQuitting,
+  isDebugging,
+  setAppQuitting,
+  setDebugging,
+  getLatestUserAgent,
+  updateUserAgents,
+};
