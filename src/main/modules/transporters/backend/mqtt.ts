@@ -15,6 +15,8 @@ export type MqttTransporterOptions = {
 
 export class MqttTransporter extends BaseTransporter {
   private mqttClient?: MqttClient;
+  // Messages that the broker has not confirmed yet
+  private pendingRejects = new Set<(e: Error) => void>();
   constructor(
     protected name: string,
     protected readonly options: MqttTransporterOptions
@@ -27,8 +29,12 @@ export class MqttTransporter extends BaseTransporter {
 
   protected _disconnect(): void {
     if (this.mqttClient) {
-      this.mqttClient.end();
+      // Without force, the client waits for the broker to confirm every message, and stays open if that never comes
+      this.mqttClient.end(true);
     }
+    // A closed client does not call back for these messages, which would block their sender forever
+    this.pendingRejects.forEach((reject) => reject(new Error('mqtt client disconnected')));
+    this.pendingRejects.clear();
   }
 
   protected _connect(): void {
@@ -70,7 +76,9 @@ export class MqttTransporter extends BaseTransporter {
     const { publishTopic, qos } = this.options;
     const message = JSON.stringify(data);
     await new Promise<void>((resolve, reject) => {
+      this.pendingRejects.add(reject);
       this.mqttClient.publish(publishTopic, message, { qos }, (err) => {
+        this.pendingRejects.delete(reject);
         if (err) reject(err);
         else resolve();
       });

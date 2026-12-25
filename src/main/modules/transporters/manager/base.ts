@@ -72,6 +72,8 @@ export class BaseTransporterManager implements TransporterManager {
     } else if (type == TransporterType.DUMMY) {
       transporter = new DummyTransporter(name);
     }
+    // Otherwise the replaced one would stay connected, with the same MQTT client id for example
+    this.transporters[name]?.disconnect();
     this.transporters[name] = transporter;
     return transporter;
   }

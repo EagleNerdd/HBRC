@@ -10,4 +10,7 @@ export class DummyTransporter extends BaseTransporter {
   connect() {
     console.log('connected to dummy');
   }
+  disconnect() {
+    console.log('disconnected from dummy');
+  }
 }
