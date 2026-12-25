@@ -11,10 +11,13 @@ const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
 
 export class FileQueue implements Queue {
   private baseQueue?: BaseFileQueue;
+  private opening?: Promise<void>;
   private messageCallback?: OnMessageCallback;
   private messageMaxRequeueNumber = -1;
   private messageRequeueMap = new Map<string, any>();
   private running = false;
+  // The processing loop can outlive stop(): it only ends once the message or the wait it is on is over
+  private isLoopActive = false;
   private maxRetryDelayMs = DEFAULT_MAX_RETRY_DELAY_MS;
   private recoverOnStart = false;
   private logger: Logger;
@@ -56,6 +59,7 @@ export class FileQueue implements Queue {
     this.baseQueue.clear();
   }
 
+  /** Stops processing messages. They can still be pushed, and are processed after the next start() */
   stop(): void {
     this.running = false;
   }
@@ -86,7 +90,20 @@ export class FileQueue implements Queue {
   }
 
   async start(): Promise<void> {
-    if (this.baseQueue) return;
+    this.running = true;
+    this.opening ??= this.open();
+    await this.opening;
+    if (!this.running) return;
+    // A loop left from before stop() goes on by itself: a second one would process messages out of order
+    if (this.isLoopActive) return;
+    this.isLoopActive = true;
+    this.processMessages().catch((e) => {
+      this.isLoopActive = false;
+      this.logger.error('processing loop failed', { error: e });
+    });
+  }
+
+  private async open() {
     this.baseQueue = await new Promise((resolve) => {
       const q = new BaseFileQueue(this.path, () => {
         resolve(q);
@@ -95,65 +112,71 @@ export class FileQueue implements Queue {
     if (this.recoverOnStart) {
       await this.recoverUnfinishedMessages();
     }
+  }
 
-    this.running = true;
-    setTimeout(async () => {
-      while (this.running) {
-        let tpopResult: { data?: any; commit: any; rollback: any };
-        try {
-          tpopResult = await this.tpop();
-        } catch (e) {
-          this.logger.error('tpop error', { error: e });
-          await sleep(1000);
+  private async processMessages() {
+    while (this.running) {
+      let tpopResult: { data?: any; commit: any; rollback: any };
+      try {
+        tpopResult = await this.tpop();
+      } catch (e) {
+        this.logger.error('tpop error', { error: e });
+        await sleep(1000);
+        continue;
+      }
+
+      const { data, commit, rollback } = tpopResult;
+      if (!this.running) {
+        // Stopped while waiting: leave the message for the next start()
+        await rollback().catch((e: any) => this.logger.error('rollback error', { error: e }));
+        continue;
+      }
+      if (!data) {
+        await sleep(500);
+        continue;
+      }
+
+      const { msgId } = data;
+      try {
+        if (this.messageCallback) {
+          await this.messageCallback(data);
+        }
+        await commit();
+        this.messageRequeueMap.delete(msgId);
+      } catch (e) {
+        if (data.retry === false) {
+          this.logger.warn('message dropped, it is not retried', { error: e?.message ?? e, data });
+          await commit();
           continue;
         }
-
-        const { data, commit, rollback } = tpopResult;
-        if (!data) {
-          await sleep(500);
-          continue;
-        }
-
-        const { msgId } = data;
-        try {
-          if (this.messageCallback) {
-            await this.messageCallback(data);
-          }
+        const retryData = this.messageRequeueMap.get(msgId) ?? { retryCount: 0 };
+        retryData.error = e;
+        const shouldRequeue = this.messageMaxRequeueNumber < 0 || retryData.retryCount < this.messageMaxRequeueNumber;
+        if (shouldRequeue) {
+          retryData.retryCount++;
+          this.messageRequeueMap.set(msgId, retryData);
+          const delayTime = Math.min(Math.pow(2, retryData.retryCount) * 1000, this.maxRetryDelayMs);
+          this.logger.warn('retrying message', { retryCount: retryData.retryCount, error: e?.message ?? e, data });
+          setTimeout(async () => {
+            try {
+              await rollback();
+            } catch (rollbackErr) {
+              this.logger.error('rollback error', { error: rollbackErr });
+            }
+          }, delayTime);
+        } else {
+          this.logger.error('message dropped after max retries', {
+            retryCount: retryData.retryCount,
+            error: e?.message ?? e,
+            data,
+          });
           await commit();
           this.messageRequeueMap.delete(msgId);
-        } catch (e) {
-          if (data.retry === false) {
-            this.logger.warn('message dropped, it is not retried', { error: e?.message ?? e, data });
-            await commit();
-            continue;
-          }
-          const retryData = this.messageRequeueMap.get(msgId) ?? { retryCount: 0 };
-          retryData.error = e;
-          const shouldRequeue = this.messageMaxRequeueNumber < 0 || retryData.retryCount < this.messageMaxRequeueNumber;
-          if (shouldRequeue) {
-            retryData.retryCount++;
-            this.messageRequeueMap.set(msgId, retryData);
-            const delayTime = Math.min(Math.pow(2, retryData.retryCount) * 1000, this.maxRetryDelayMs);
-            this.logger.warn('retrying message', { retryCount: retryData.retryCount, error: e?.message ?? e, data });
-            setTimeout(async () => {
-              try {
-                await rollback();
-              } catch (rollbackErr) {
-                this.logger.error('rollback error', { error: rollbackErr });
-              }
-            }, delayTime);
-          } else {
-            this.logger.error('message dropped after max retries', {
-              retryCount: retryData.retryCount,
-              error: e?.message ?? e,
-              data,
-            });
-            await commit();
-            this.messageRequeueMap.delete(msgId);
-          }
         }
       }
-    });
+    }
+    // Right after the check of `running`, so that a start() from here on begins a new loop
+    this.isLoopActive = false;
   }
 
   async tpop(): Promise<{ err?: any; data?: any; commit: any; rollback: any }> {

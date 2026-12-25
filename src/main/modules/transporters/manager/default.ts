@@ -55,7 +55,10 @@ export class DefaultTransporterManager extends BaseTransporterManager implements
   }
 
   private async startTransporterQueue(name: string) {
-    if (this.cttMessagesQueues.has(name)) {
+    const existing = this.cttMessagesQueues.get(name);
+    if (existing) {
+      // Stopped by close(), when the user disconnected from the server
+      await existing.start();
       return;
     }
     // The transporter name comes from the connection string, so it is encoded to stay one path segment
