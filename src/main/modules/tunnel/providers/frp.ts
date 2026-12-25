@@ -47,10 +47,11 @@ export class FrpTunnelProvider extends BaseTunnelProvider {
     const bin = this.frpc.getBinaryPath();
 
     return new Promise((resolve, reject) => {
-      this.process = spawn(bin, ['-c', this.configPath!]);
+      const proc = spawn(bin, ['-c', this.configPath!]);
+      this.process = proc;
 
       const timeout = setTimeout(() => {
-        this.process?.kill();
+        proc.kill();
         reject(new Error('frp tunnel timed out waiting for connection'));
       }, START_TIMEOUT_MS);
 
@@ -63,14 +64,15 @@ export class FrpTunnelProvider extends BaseTunnelProvider {
         }
       };
 
-      this.process.stdout?.on('data', onData);
-      this.process.stderr?.on('data', onData);
+      proc.stdout?.on('data', onData);
+      proc.stderr?.on('data', onData);
 
-      this.process.on('exit', (code) => {
+      proc.on('exit', (code) => {
         clearTimeout(timeout);
-        if (code !== 0 && code !== null) {
-          reject(new Error(`frpc exited with code ${code}`));
-        }
+        // No-op once the URL resolved; before that, also ends a start that stop() interrupted (code null)
+        reject(new Error(`frpc exited with code ${code}`));
+        // A process this provider already stopped or replaced must not report the current tunnel as gone
+        if (proc !== this.process) return;
         this.disconnectedCallback?.();
       });
     });

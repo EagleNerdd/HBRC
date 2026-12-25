@@ -15,15 +15,17 @@ export class CloudflareTunnelProvider extends BaseTunnelProvider {
     const bin = this.cloudflaredBinPath;
 
     return new Promise((resolve, reject) => {
-      this.process = spawn(bin, ['tunnel', '--url', `http://localhost:${localPort}`]);
+      // 127.0.0.1, not localhost: the local server listens on IPv4 only, and localhost may resolve to ::1
+      const proc = spawn(bin, ['tunnel', '--url', `http://127.0.0.1:${localPort}`]);
+      this.process = proc;
 
       const timeout = setTimeout(() => {
-        this.process?.kill();
+        proc.kill();
         reject(new Error('cloudflare tunnel timed out waiting for URL'));
       }, START_TIMEOUT_MS);
 
       // cloudflared prints the tunnel URL to stderr
-      this.process.stderr?.on('data', (data: Buffer) => {
+      proc.stderr?.on('data', (data: Buffer) => {
         const text = data.toString();
         this.logger.debug('cloudflared stderr', { text });
         const match = text.match(TUNNEL_URL_PATTERN);
@@ -33,11 +35,12 @@ export class CloudflareTunnelProvider extends BaseTunnelProvider {
         }
       });
 
-      this.process.on('exit', (code) => {
+      proc.on('exit', (code) => {
         clearTimeout(timeout);
-        if (code !== 0 && code !== null) {
-          reject(new Error(`cloudflared exited with code ${code}`));
-        }
+        // No-op once the URL resolved; before that, also ends a start that stop() interrupted (code null)
+        reject(new Error(`cloudflared exited with code ${code}`));
+        // A process this provider already stopped or replaced must not report the current tunnel as gone
+        if (proc !== this.process) return;
         this.disconnectedCallback?.();
       });
     });
