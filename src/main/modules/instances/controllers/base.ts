@@ -2,6 +2,7 @@ import { BrowserInstance, BrowserInstanceInstruction, BrowserInstanceMessage } f
 import { OutgoingTransportMessage } from '@shared/types/message';
 import { TransporterMessaging } from '@main/modules/transporters';
 import { ClientEvents } from '@main/modules/events';
+import { Browser } from 'puppeteer-core';
 
 export interface BrowserInstanceController {
   browserEval(code: string): Promise<any>;
@@ -25,6 +26,11 @@ export interface BrowserInstanceController {
   showWindow?(): Promise<void>;
 
   hideWindow?(): Promise<void>;
+
+  /**
+   * Move the instance to a new connection to the app's browser, for instances whose pages belong to it.
+   */
+  reattach?(browser: Browser): Promise<void>;
 }
 
 export abstract class BaseBrowserInstanceController implements BrowserInstanceController {

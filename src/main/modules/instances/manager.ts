@@ -110,6 +110,34 @@ class BrowserInstanceManager {
     return bi;
   }
 
+  /**
+   * Use a new connection to the app's browser: pages of the old one are gone, so instances that run in the app's
+   * windows move to it, and an instance that cannot is stopped rather than left running on a dead page.
+   */
+  async setBrowser(browser: Browser) {
+    this.browser = browser;
+    // A newer connection (this one dropped too) has its own run: leave the instances to it
+    const isCurrent = () => this.browser === browser && browser.connected;
+    // The loop can take minutes (each move reloads a page): an instance stopped, or stopped and started again, in
+    // the meantime is no longer this controller and must be left alone
+    const isLive = (sessionId: string, controller: BrowserInstanceController) =>
+      this.channelControllerMap.get(sessionId) === controller;
+    for (const [sessionId, controller] of Array.from(this.channelControllerMap.entries())) {
+      if (!controller.reattach) continue;
+      if (!isCurrent()) return;
+      if (!isLive(sessionId, controller)) continue;
+      try {
+        await controller.reattach(browser);
+        this.logger.info('Instance moved to the new browser connection', { sessionId });
+      } catch (e) {
+        if (!isCurrent()) return;
+        if (!isLive(sessionId, controller)) continue;
+        this.logger.error('Instance could not move to the new browser connection, stopping it', { sessionId, error: e });
+        await this.stopInstance(sessionId).catch((err) => this.logger.error('stopInstance', { sessionId, err }));
+      }
+    }
+  }
+
   async getInstances() {
     return this.db.getAll().map((e) => {
       return this.finalizeInstanceData(e.value);

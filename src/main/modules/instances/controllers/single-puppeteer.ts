@@ -5,7 +5,7 @@ import { ClientEvents } from '@main/modules/events';
 import { getDataPath, getLatestUserAgent } from '@main/utils';
 import { randomString } from '@shared/utils/random';
 import { BasePuppeteerInstanceController, PuppeteerInstanceController } from './puppeteer';
-import { mkdir, readFile, writeFile } from 'fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'fs/promises';
 import { dirname } from 'path';
 
 export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceController {
@@ -17,6 +17,8 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
   protected dataFilePath?: string;
   private readonly _onClose: () => void;
   private _saveSessionInterval: NodeJS.Timeout;
+  // Saving before the saved session is back in the context would overwrite the file with a partial session
+  private sessionRestored = false;
 
   constructor(
     instance: BrowserInstance,
@@ -160,6 +162,7 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
       await this.postInstanceUpdated({ status: 'Running' });
     } catch (e) {
       // Skip closeWindow: saving now could overwrite the session file with a half-restored session
+      this.sessionRestored = false;
       this.stopSaveSessionInterval();
       await super.closeWindow();
       await this.releaseOwnBrowser();
@@ -187,6 +190,7 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
     await this._initPage(this.page);
 
     await this.restoreSession(this.page);
+    this.sessionRestored = true;
     await this.page.goto(this.instance.url, {
       waitUntil: 'networkidle2',
       timeout: BasePuppeteerInstanceController.PageLoadTimeout,
@@ -214,10 +218,37 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
   }
 
   async saveSessionInBackground() {
+    if (!this.sessionRestored) return;
     const page = await this.browser.newPage();
-    await this._initPage(page);
-    await this.saveSession(page).catch(console.error);
-    await page.close();
+    try {
+      await this._initPage(page);
+      await this.saveSession(page);
+    } catch (e) {
+      this.logger.warn('Error saving session', { error: e, sessionId: this.instance.sessionId });
+    } finally {
+      await page.close().catch(() => undefined);
+    }
+  }
+
+  /**
+   * Save the session before the context closes: from the instance page, or, when that page is gone (the user closed
+   * the window), from a new page of the context. Puppeteer emits the page's close event, which stops the instance,
+   * before isClosed() turns true, so a failure is the only reliable sign that the page is gone.
+   */
+  private async saveSessionBeforeClose() {
+    if (!this.sessionRestored) return;
+    if (!this.page.isClosed() && !this.page.mainFrame().detached) {
+      try {
+        await this.saveSession(this.page);
+        return;
+      } catch (e) {
+        this.logger.debug('Instance page cannot save the session, using a new page', {
+          error: e,
+          sessionId: this.instance.sessionId,
+        });
+      }
+    }
+    await this.saveSessionInBackground();
   }
 
   private stopSaveSessionInterval() {
@@ -236,16 +267,36 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
   async closeWindow(): Promise<void> {
     this.unwatchClose();
     this.stopSaveSessionInterval();
-    await this.saveSession(this.page).catch(console.error);
+    if (!this._browser) {
+      // Already closed (a stopped instance being started again): nothing to save or close
+      await this.clearJobs();
+      return;
+    }
+    await this.saveSessionBeforeClose().catch((e) =>
+      this.logger.warn('Error saving session', { error: e, sessionId: this.instance.sessionId })
+    );
+    this.sessionRestored = false;
     await super.closeWindow();
     await this.releaseOwnBrowser();
   }
 
-  async restoreSession(page: Page) {
-    if (!this.dataFilePath) return;
-    await page.goto(this.instance.url + '?__hbrc=restore-session', {
+  /**
+   * Load one of the instance URL's stub pages (served by onRequest), where the session can be read or written.
+   * Bypasses service workers for it: a worker (TikTok has one) answers the navigation itself, so request
+   * interception never sees it and the whole site loads instead of the stub.
+   */
+  private async gotoSessionStub(page: Page, action: 'restore-session' | 'save-session') {
+    await page.setBypassServiceWorker(true);
+    await page.goto(this.instance.url + `?__hbrc=${action}`, {
       timeout: BasePuppeteerInstanceController.PageLoadTimeout,
     });
+  }
+
+  async restoreSession(page: Page) {
+    if (!this.dataFilePath) return;
+    await this.gotoSessionStub(page, 'restore-session');
+    // The instance page itself: init instructions decide about service workers from here on
+    await page.setBypassServiceWorker(false);
     let raw: Buffer | null = null;
     try {
       raw = await readFile(this.dataFilePath);
@@ -255,11 +306,22 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
       }
       return;
     }
-    if (!raw) return;
-    const { cookies, localStorage } = JSON.parse(raw.toString()) as {
-      cookies: Cookie[];
-      localStorage: Record<string, string>;
-    };
+    let session: { cookies: Cookie[]; localStorage: Record<string, string> };
+    try {
+      session = JSON.parse(raw.toString());
+    } catch (e) {
+      // A file cut short (the app was killed while writing it) would fail every start: keep it aside and start
+      // without a session, so the next save writes a good one
+      const corruptPath = `${this.dataFilePath}.corrupt-${Date.now()}`;
+      this.logger.error('Session file is not valid, starting without it', {
+        error: e,
+        sessionId: this.instance.sessionId,
+        corruptPath,
+      });
+      await rename(this.dataFilePath, corruptPath).catch(() => undefined);
+      return;
+    }
+    const { cookies = [], localStorage = {} } = session ?? ({} as typeof session);
     await page.setCookie(...cookies);
     await page.evaluate(
       (items) => Object.keys(items).forEach((key) => window.localStorage.setItem(key, items[key])),
@@ -269,9 +331,7 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
 
   async saveSession(page: Page) {
     if (!this.dataFilePath) return;
-    await page.goto(this.instance.url + '?__hbrc=save-session', {
-      timeout: BasePuppeteerInstanceController.PageLoadTimeout,
-    });
+    await this.gotoSessionStub(page, 'save-session');
     const cookies = await page.cookies();
     const localStorage = JSON.parse(await page.evaluate(() => JSON.stringify(window.localStorage))) as Record<
       string,
