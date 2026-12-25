@@ -4,6 +4,7 @@ import { BrowserWindow, app } from 'electron';
 import { WindowProps } from '@shared/types';
 import { createFileRoute, createURLRoute } from 'electron-router-dom';
 import { ENVIRONMENT } from '@shared/constants';
+import { isAppQuitting } from '@main/utils';
 
 const singleInstanceMap = new Map<string, BrowserWindow>();
 
@@ -33,6 +34,7 @@ export function createWindow({ id, isSingleInstance, keepOpen, ...settings }: Wi
   }
   if (keepOpen) {
     window.on('close', (e) => {
+      if (isAppQuitting()) return;
       e.preventDefault();
       window.hide();
     });

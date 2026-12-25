@@ -308,12 +308,18 @@ class Application implements HBRCApplication {
   }
 
   sendMainWindowEvent(event: string, data?: any) {
-    if (this.mainWindow) {
+    // Instances still report their state while they stop on quit, after the window is gone; sending then throws,
+    // and Electron's error dialog for it would keep the app from exiting
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send(event, data);
     }
   }
 
   async initElectronApp() {
+    // Tunnel clients run as child processes, which outlive the app unless stopped
+    this.eApp.on('will-quit', () => {
+      void this.tunnelManager?.stop();
+    });
     await this.eApp.whenReady();
     registerIPCs(this);
     const mainWindow = await makeAppSetup(() => {

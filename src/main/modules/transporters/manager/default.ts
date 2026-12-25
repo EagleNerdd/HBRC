@@ -5,9 +5,18 @@ import { FileQueue } from '@main/modules/queue';
 import { ClientEvents } from '@main/modules/events';
 import { getDataPath } from '@main/utils';
 
+const DEFAULT_TRANSPORTER = 'default';
+
+type CttQueueItem = { message: OutgoingTransportMessage; transporter?: string };
+
 export class DefaultTransporterManager extends BaseTransporterManager implements TransporterMessaging {
   private ttcMessagesQueue: Queue; // TransporterToController: this queue pass message from transporter to controller
-  private cttMessagesQueue: Queue; // ControllerToTransporter: this queue pass message from controller to transporter
+  // ControllerToTransporter: one queue per transporter, so that a slow transporter (for example an HTTP endpoint
+  // with a backlog) does not hold back the messages of another one
+  private cttMessagesQueues = new Map<string, FileQueue>();
+  // The single ControllerToTransporter queue of earlier versions. Messages left in it are moved to the queue of
+  // their transporter
+  private legacyCttMessagesQueue: FileQueue;
 
   constructor(clientEvents: ClientEvents) {
     super(clientEvents);
@@ -15,17 +24,44 @@ export class DefaultTransporterManager extends BaseTransporterManager implements
       name: 'ttc',
       messageMaxRequeueNumber: 20,
     });
-    this.cttMessagesQueue = new FileQueue(getDataPath('message_queues', 'ctt'), {
+    this.legacyCttMessagesQueue = new FileQueue(getDataPath('message_queues', 'ctt'), {
       name: 'ctt',
     });
   }
 
   async sendMessage(message: OutgoingTransportMessage, options?: { transporter?: string }): Promise<void> {
-    await this.cttMessagesQueue.push({ message, transporter: options?.transporter });
+    await this.pushToTransporterQueue(options?.transporter ?? DEFAULT_TRANSPORTER, message);
   }
 
   onMessageReceived(cb: (message: IncomingTransportMessage) => Promise<void>): void {
     this.ttcMessagesQueue.onMessage(cb);
+  }
+
+  private async pushToTransporterQueue(name: string, message: OutgoingTransportMessage) {
+    const queue = this.cttMessagesQueues.get(name);
+    if (!queue) {
+      throw new Error(`Not found transporter: ${name}`);
+    }
+    await queue.push({ message, transporter: name } as CttQueueItem);
+  }
+
+  private async startTransporterQueue(name: string) {
+    if (this.cttMessagesQueues.has(name)) {
+      return;
+    }
+    // The transporter name comes from the connection string, so it is encoded to stay one path segment
+    const queueName = `ctt-${encodeURIComponent(name)}`;
+    const queue = new FileQueue(getDataPath('message_queues', queueName), { name: queueName });
+    queue.onMessage(async (data: CttQueueItem) => {
+      // Looked up on every message: setting new options replaces the transporter under the same name
+      const transporter = this.getTransporter(name);
+      if (!transporter) {
+        throw new Error(`Not found transporter: ${name}`);
+      }
+      await transporter.send(data.message);
+    });
+    this.cttMessagesQueues.set(name, queue);
+    await queue.start();
   }
 
   async init() {
@@ -35,22 +71,15 @@ export class DefaultTransporterManager extends BaseTransporterManager implements
     }
     this.clientEvents.onTransporterStatusChanged.emit('connecting');
 
-    // Register processing callbacks before starting queues
-    this.cttMessagesQueue.onMessage(async (data: { message: OutgoingTransportMessage; transporter?: string }) => {
-      let transporter = defaultTransporter;
-      if (data.transporter) {
-        transporter = this.getTransporter(data.transporter);
-      }
-      if (transporter) {
-        await transporter.send(data.message);
-      } else {
-        throw new Error('Not found transporter');
-      }
+    // Start queues before connecting transporters to avoid push() before start()
+    for (const name of Object.keys(this.transporters)) {
+      await this.startTransporterQueue(name);
+    }
+    this.legacyCttMessagesQueue.onMessage(async (data: CttQueueItem) => {
+      await this.pushToTransporterQueue(data.transporter ?? DEFAULT_TRANSPORTER, data.message);
     });
-
-    // Start queues before connecting transporter to avoid push() before start()
     this.ttcMessagesQueue.start();
-    this.cttMessagesQueue.start();
+    this.legacyCttMessagesQueue.start();
 
     // Register transporter callbacks and connect after queues are ready
     defaultTransporter.onConnected(async () => {
@@ -66,7 +95,7 @@ export class DefaultTransporterManager extends BaseTransporterManager implements
 
     defaultTransporter.connect();
     for (const [k, v] of Object.entries(this.transporters)) {
-      if (k != 'default') {
+      if (k != DEFAULT_TRANSPORTER) {
         v.connect();
       }
     }
@@ -74,7 +103,8 @@ export class DefaultTransporterManager extends BaseTransporterManager implements
 
   close(): void {
     (this.ttcMessagesQueue as FileQueue).stop();
-    (this.cttMessagesQueue as FileQueue).stop();
+    this.legacyCttMessagesQueue.stop();
+    this.cttMessagesQueues.forEach((queue) => queue.stop());
     super.close();
   }
 }
