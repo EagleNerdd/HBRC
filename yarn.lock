@@ -640,6 +640,13 @@
   resolved "https://registry.yarnpkg.com/@pkgjs/parseargs/-/parseargs-0.11.0.tgz#a77ea742fab25775145434eb1d2328cf5013ac33"
   integrity sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==
 
+"@platformatic/dynamic-buffer@^0.6.0":
+  version "0.6.0"
+  resolved "https://registry.yarnpkg.com/@platformatic/dynamic-buffer/-/dynamic-buffer-0.6.0.tgz#f149bbee8ef5736981ab4214584237fb2dc1f3dd"
+  integrity sha512-EhSFuWB7UJ5rRu0BWHo7p/fkiNbPAR4WMTtxoLLy24LsjT4Zae3Z6q/rY+TT0sqhr8OKaveTbEwsceJobD2FOQ==
+  dependencies:
+    buffer "^6.0.3"
+
 "@puppeteer/browsers@2.10.13":
   version "2.10.13"
   resolved "https://registry.yarnpkg.com/@puppeteer/browsers/-/browsers-2.10.13.tgz#42c8b7df14e992f311ca9dca5fed3f0c2182fd17"
@@ -1201,6 +1208,38 @@ abstract-logging@^2.0.1:
   version "2.0.1"
   resolved "https://registry.yarnpkg.com/abstract-logging/-/abstract-logging-2.0.1.tgz#6b0c371df212db7129b57d2e7fcf282b8bf1c839"
   integrity sha512-2BjRTZxTPvheOvGbBslFSYOUkr+SjPtOnrLP33f+VIWLzezQpZcqVg7ja3L4dBXmzzgwT+a029jRx5PCi3JuiA==
+
+aedes-packet@^4.0.1:
+  version "4.0.1"
+  resolved "https://registry.yarnpkg.com/aedes-packet/-/aedes-packet-4.0.1.tgz#90a26cab77d942b07c405cc5805bed63587210c2"
+  integrity sha512-PLjKJElXEYB66RzHhJCw0SrRLfSmGRbbg2mtO5t/6FAbFp8vC0cG5ErhvPvfa9iKBrKZwoluWLgn8doBU8sRAw==
+  dependencies:
+    mqtt-packet "^9.0.0"
+
+aedes-packet@^5.0.0:
+  version "5.0.0"
+  resolved "https://registry.yarnpkg.com/aedes-packet/-/aedes-packet-5.0.0.tgz#077e997ea9b1693fd8fec728b359164c0e5f5c60"
+  integrity sha512-p0wwSDS1khAAzhhz+WiTr9djakhn7BmEXn1Df+Bj27KmLO0Zc3Vt3MAvIYfkAeOkxNaVbADWJe/9Ho0jGiy6GA==
+  dependencies:
+    mqtt-packet "^10.0.0"
+
+aedes-persistence@^11.0.0:
+  version "11.0.0"
+  resolved "https://registry.yarnpkg.com/aedes-persistence/-/aedes-persistence-11.0.0.tgz#c3188e20d0c91478d0a073989e6f4067764a8cca"
+  integrity sha512-6ufVYbC9qrYC9te/jdVX1nXKSRJpUOi3XGLYWfmHo3ijrieZOX6k2/35LFZaX1E2VL2lV9xtq2NLNalPciuxeg==
+  dependencies:
+    aedes-packet "^4.0.1"
+    qlobber "^8.0.1"
+
+aedes@^2.2.1:
+  version "2.2.1"
+  resolved "https://registry.yarnpkg.com/aedes/-/aedes-2.2.1.tgz#3ba64d26b3f483c381e89ba93e25608cc08d2573"
+  integrity sha512-a4wOYtAnL3sTp88RFl0/ab9keqbdbOpSQk5prxW9xkUBzNxDVKbeChlA8lKzy8Yq1QtNetf8+NH3NWqSAsu8QA==
+  dependencies:
+    aedes-packet "^5.0.0"
+    aedes-persistence "^11.0.0"
+    mqemitter "^7.2.0"
+    mqtt-packet "^10.0.0"
 
 agent-base@6, agent-base@^6.0.2:
   version "6.0.2"
@@ -2713,6 +2752,14 @@ fastify@^5.8.5:
     semver "^7.6.0"
     toad-cache "^3.7.0"
 
+fastparallel@^2.4.1:
+  version "2.4.1"
+  resolved "https://registry.yarnpkg.com/fastparallel/-/fastparallel-2.4.1.tgz#0d984a5813ffa67f30b4a5cb4cb8cbe61c7ee5a5"
+  integrity sha512-qUmhxPgNHmvRjZKBFUNI0oZuuH9OlSIOXmJ98lhKPxMZZ7zS/Fi0wRHOihDSz0R1YiIOjxzOY4bq65YTcdBi2Q==
+  dependencies:
+    reusify "^1.0.4"
+    xtend "^4.0.2"
+
 fastq@^1.17.1:
   version "1.20.1"
   resolved "https://registry.yarnpkg.com/fastq/-/fastq-1.20.1.tgz#ca750a10dc925bc8b18839fd203e3ef4b3ced675"
@@ -3762,6 +3809,25 @@ mkdirp@^1.0.3, mkdirp@^1.0.4:
   resolved "https://registry.yarnpkg.com/mkdirp/-/mkdirp-1.0.4.tgz#3eb5ed62622756d79a5f0e2a221dfebad75c2f7e"
   integrity sha512-vVqVZQyf3WLx2Shd0qJ9xuvqgAyKPLAiqITEtqW0oIUjzo3PePDd6fW9iFz30ef7Ysp/oiWqbhszeGWW2T6Gzw==
 
+mqemitter@^7.2.0:
+  version "7.2.0"
+  resolved "https://registry.yarnpkg.com/mqemitter/-/mqemitter-7.2.0.tgz#8354691cf72edb726c2cd85557653c2d77d03f6a"
+  integrity sha512-0kV0gyMzoTDsnF/wJNwa/XQbXPxxqUzaS7I745i/BTdf7mEkIL6radmkiLFCT2n2QFmhZHeE23CnUR6qKwan1Q==
+  dependencies:
+    fastparallel "^2.4.1"
+    qlobber "^8.0.1"
+
+mqtt-packet@^10.0.0:
+  version "10.0.0"
+  resolved "https://registry.yarnpkg.com/mqtt-packet/-/mqtt-packet-10.0.0.tgz#47d21e8563d2f664fb9fc1d58d6ea9f568baf857"
+  integrity sha512-c7OfoQIt1fYTPk7WUf52DzS9r9Wpcz0djPGmcOfQyvOAszm0vTLOAP7XBu3bg7Rt5BBD74/72TOO7Kl7ppNqSg==
+  dependencies:
+    "@platformatic/dynamic-buffer" "^0.6.0"
+    buffer "^6.0.3"
+    debug "^4.3.4"
+    events "^3.3.0"
+    process-nextick-args "^2.0.1"
+
 mqtt-packet@^9.0.0:
   version "9.0.0"
   resolved "https://registry.yarnpkg.com/mqtt-packet/-/mqtt-packet-9.0.0.tgz#fd841854d8c0f1f5211b00de388c4ced45b59216"
@@ -4361,6 +4427,11 @@ puppeteer@^24.31.0:
     devtools-protocol "0.0.1521046"
     puppeteer-core "24.31.0"
     typed-query-selector "^2.12.0"
+
+qlobber@^8.0.1:
+  version "8.0.1"
+  resolved "https://registry.yarnpkg.com/qlobber/-/qlobber-8.0.1.tgz#8a8ef18401ca451c9ebc2afe58a1b04c38f476ca"
+  integrity sha512-O+Wd1chXj5YE1DwmD+ae0bXiSLehmnS3czlC1R9FL/Nt/3q8uMS1bIHmg2lJfCoiimCxClWM8AAuJrF0EvNiog==
 
 queue-microtask@^1.2.2:
   version "1.2.3"
@@ -5869,6 +5940,11 @@ xmlbuilder@>=11.0.1, xmlbuilder@^15.1.1:
   version "15.1.1"
   resolved "https://registry.yarnpkg.com/xmlbuilder/-/xmlbuilder-15.1.1.tgz#9dcdce49eea66d8d10b42cae94a79c3c8d0c2ec5"
   integrity sha512-yMqGBqtXyeN1e3TGYvgNgDVZ3j84W4cwkOXQswghol6APgZWaff9lnbvN7MHYJOiXsvGPXtjTYJEiC9J2wv9Eg==
+
+xtend@^4.0.2:
+  version "4.0.2"
+  resolved "https://registry.yarnpkg.com/xtend/-/xtend-4.0.2.tgz#bb72779f5fa465186b1f438f674fa347fdb5db54"
+  integrity sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==
 
 y18n@^5.0.5:
   version "5.0.8"

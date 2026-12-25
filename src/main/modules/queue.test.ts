@@ -3,6 +3,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileQueue } from './queue';
+import { closeQueues } from './queue.testHelper';
 
 vi.mock('@main/logging', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -22,9 +23,12 @@ describe('FileQueue ttlSeconds', () => {
     return queue;
   };
 
-  const processMessages = async (queue: FileQueue, onMessage = async (data: string): Promise<void> => {
-    received.push(data);
-  }) => {
+  const processMessages = async (
+    queue: FileQueue,
+    onMessage = async (data: string): Promise<void> => {
+      received.push(data);
+    }
+  ) => {
     queue.onMessage(onMessage);
     await queue.start();
   };
@@ -49,8 +53,8 @@ describe('FileQueue ttlSeconds', () => {
   });
 
   afterEach(async () => {
-    queues.forEach((queue) => queue.stop());
     vi.useRealTimers();
+    await closeQueues(queues);
     await rm(path, { recursive: true, force: true, maxRetries: 5 });
   });
 

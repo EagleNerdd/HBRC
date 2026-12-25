@@ -3,9 +3,11 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TransporterType } from '@main/modules/transporters/manager/base';
+import { closeQueues } from '@main/modules/queue.testHelper';
 import { DefaultTransporterManager } from './default';
 
 let dataPath: string;
+let manager: DefaultTransporterManager;
 
 vi.mock('@main/utils', () => ({ getDataPath: (...paths: string[]) => join(dataPath, ...paths) }));
 vi.mock('@main/logging', () => ({
@@ -21,12 +23,14 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers();
+  const { cttMessagesQueues, ttcMessagesQueue } = manager as any;
+  await closeQueues([...cttMessagesQueues.values(), ttcMessagesQueue]);
   await rm(dataPath, { recursive: true, force: true, maxRetries: 5 });
 });
 
 it('does not send what expired while disconnected from the server', async () => {
   const events: any = { onTransporterStatusChanged: { listen: vi.fn(), emit: vi.fn() } };
-  const manager = new DefaultTransporterManager(events);
+  manager = new DefaultTransporterManager(events);
   const sent: string[] = [];
   const connect = async () => {
     const transporter: any = manager.createTransporter('default', TransporterType.DUMMY);
