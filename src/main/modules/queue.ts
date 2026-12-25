@@ -1,4 +1,6 @@
 import { mkdirSync } from 'fs';
+import { readdir, rename } from 'fs/promises';
+import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { Queue as BaseFileQueue } from 'file-queue';
 import { OnMessageCallback, Queue } from '@shared/queue';
@@ -14,6 +16,7 @@ export class FileQueue implements Queue {
   private messageRequeueMap = new Map<string, any>();
   private running = false;
   private maxRetryDelayMs = DEFAULT_MAX_RETRY_DELAY_MS;
+  private recoverOnStart = false;
   private logger: Logger;
 
   constructor(
@@ -22,6 +25,11 @@ export class FileQueue implements Queue {
       messageMaxRequeueNumber?: number;
       maxRetryDelayMs?: number;
       name?: string;
+      /**
+       * Put back the messages that were being processed, or waiting for a retry, when the app last closed. Such a
+       * message may already have been processed, so only for messages that are safe to process twice
+       */
+      recoverOnStart?: boolean;
     } = {}
   ) {
     if (options.messageMaxRequeueNumber !== undefined) {
@@ -30,6 +38,7 @@ export class FileQueue implements Queue {
     if (options.maxRetryDelayMs !== undefined) {
       this.maxRetryDelayMs = options.maxRetryDelayMs;
     }
+    this.recoverOnStart = options.recoverOnStart ?? false;
     this.logger = createLogger(`queue.${options.name ?? path}`);
     mkdirSync(path, { recursive: true });
   }
@@ -51,6 +60,31 @@ export class FileQueue implements Queue {
     this.running = false;
   }
 
+  // file-queue keeps a message in `cur` from the moment it is taken until it is committed, and only reads `new`
+  private async recoverUnfinishedMessages() {
+    const curPath = join(this.path, 'cur');
+    let names: string[];
+    try {
+      names = await readdir(curPath);
+    } catch (e) {
+      if (e.code !== 'ENOENT') {
+        this.logger.error('could not read unfinished messages', { error: e?.message ?? e });
+      }
+      return;
+    }
+    if (!names.length) return;
+    let recovered = 0;
+    for (const name of names) {
+      try {
+        await rename(join(curPath, name), join(this.path, 'new', name));
+        recovered++;
+      } catch (e) {
+        this.logger.error('could not recover message', { name, error: e?.message ?? e });
+      }
+    }
+    this.logger.info('recovered unfinished messages', { recovered, total: names.length });
+  }
+
   async start(): Promise<void> {
     if (this.baseQueue) return;
     this.baseQueue = await new Promise((resolve) => {
@@ -58,6 +92,9 @@ export class FileQueue implements Queue {
         resolve(q);
       });
     });
+    if (this.recoverOnStart) {
+      await this.recoverUnfinishedMessages();
+    }
 
     this.running = true;
     setTimeout(async () => {
