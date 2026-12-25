@@ -91,6 +91,7 @@ describe('session of a single-puppeteer instance', { timeout: 60_000 }, () => {
       cookies: [expect.objectContaining({ name: 'token', value: 'abc' })],
       localStorage: { user: 'Ann' },
     });
+    expect(await readdir(sessionDir())).toEqual([`${SESSION_ID}.json`]);
 
     expect(await getLogin(await start())).toEqual({ user: 'Ann', cookie: 'token=abc' });
   });

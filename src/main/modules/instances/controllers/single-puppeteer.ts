@@ -5,7 +5,8 @@ import { ClientEvents } from '@main/modules/events';
 import { getDataPath, getLatestUserAgent } from '@main/utils';
 import { randomString } from '@shared/utils/random';
 import { BasePuppeteerInstanceController, PuppeteerInstanceController } from './puppeteer';
-import { mkdir, readFile, rename, writeFile } from 'fs/promises';
+import { writeFileAtomic } from '@main/modules/storages/atomicFile';
+import { mkdir, readFile, rename } from 'fs/promises';
 import { dirname } from 'path';
 
 export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceController {
@@ -310,8 +311,8 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
     try {
       session = JSON.parse(raw.toString());
     } catch (e) {
-      // A file cut short (the app was killed while writing it) would fail every start: keep it aside and start
-      // without a session, so the next save writes a good one
+      // A file that is not valid (older versions could leave one cut short) would fail every start: keep it aside and
+      // start without a session, so the next save writes a good one
       const corruptPath = `${this.dataFilePath}.corrupt-${Date.now()}`;
       this.logger.error('Session file is not valid, starting without it', {
         error: e,
@@ -338,6 +339,6 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
       string
     >;
     await mkdir(dirname(this.dataFilePath), { recursive: true });
-    await writeFile(this.dataFilePath, JSON.stringify({ cookies, localStorage }));
+    await writeFileAtomic(this.dataFilePath, JSON.stringify({ cookies, localStorage }));
   }
 }
