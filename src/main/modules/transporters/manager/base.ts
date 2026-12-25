@@ -41,6 +41,11 @@ export type SendMessageOptions = {
    * newer one replaces anyway: a retried one could arrive after it
    */
   retry?: boolean;
+  /**
+   * Drop the message when it is still waiting to be sent after this many seconds. For messages that only mean something
+   * at the time they are sent. Without it, a message waits as long as needed
+   */
+  ttlSeconds?: number;
 };
 
 export interface TransporterMessaging {

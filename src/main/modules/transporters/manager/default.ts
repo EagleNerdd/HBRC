@@ -1,6 +1,6 @@
 import { IncomingTransportMessage, OutgoingTransportMessage } from '@shared/types/message';
 import { BaseTransporterManager, SendMessageOptions, TransporterMessaging } from './base';
-import { Queue } from '@shared/queue/base';
+import { Queue, QueuePushOptions } from '@shared/queue/base';
 import { FileQueue } from '@main/modules/queue';
 import { ClientEvents } from '@main/modules/events';
 import { getDataPath } from '@main/utils';
@@ -39,19 +39,22 @@ export class DefaultTransporterManager extends BaseTransporterManager implements
 
   async sendMessage(message: OutgoingTransportMessage, options?: SendMessageOptions): Promise<void> {
     const retry = options?.retry !== false && !isStateSnapshot(message);
-    await this.pushToTransporterQueue(options?.transporter ?? DEFAULT_TRANSPORTER, message, retry);
+    await this.pushToTransporterQueue(options?.transporter ?? DEFAULT_TRANSPORTER, message, {
+      retry,
+      ttlSeconds: options?.ttlSeconds,
+    });
   }
 
   onMessageReceived(cb: (message: IncomingTransportMessage) => Promise<void>): void {
     this.ttcMessagesQueue.onMessage(cb);
   }
 
-  private async pushToTransporterQueue(name: string, message: OutgoingTransportMessage, retry = true) {
+  private async pushToTransporterQueue(name: string, message: OutgoingTransportMessage, options?: QueuePushOptions) {
     const queue = this.cttMessagesQueues.get(name);
     if (!queue) {
       throw new Error(`Not found transporter: ${name}`);
     }
-    await queue.push({ message, transporter: name } as CttQueueItem, { retry });
+    await queue.push({ message, transporter: name } as CttQueueItem, options);
   }
 
   private async startTransporterQueue(name: string) {

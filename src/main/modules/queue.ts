@@ -10,6 +10,12 @@ import { createLogger, Logger } from '@main/logging';
 const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
 const MISSED_MESSAGES_CHECK_INTERVAL_MS = 5_000;
 
+// Kept with the message, so that the time the app is closed counts too
+const getExpiration = (ttlSeconds: unknown) =>
+  typeof ttlSeconds === 'number' && ttlSeconds > 0 && Number.isFinite(ttlSeconds)
+    ? { expiresAt: Date.now() + ttlSeconds * 1000 }
+    : {};
+
 export class FileQueue implements Queue {
   private baseQueue?: BaseFileQueue;
   private opening?: Promise<void>;
@@ -161,6 +167,12 @@ export class FileQueue implements Queue {
 
       const { msgId } = data;
       try {
+        if (data.expiresAt && Date.now() > data.expiresAt) {
+          this.logger.info('message dropped, it expired', { msgId, expiresAt: data.expiresAt });
+          await commit();
+          this.messageRequeueMap.delete(msgId);
+          continue;
+        }
         if (this.messageCallback) {
           await this.messageCallback(data);
         }
@@ -266,6 +278,7 @@ export class FileQueue implements Queue {
       msgId: randomUUID().toString(),
       data,
       ...(options?.retry === false ? { retry: false } : {}),
+      ...getExpiration(options?.ttlSeconds),
     };
     await new Promise((resolve, reject) => {
       this.baseQueue.push(storeData, (err: any) => {
