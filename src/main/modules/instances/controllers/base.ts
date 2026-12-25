@@ -1,6 +1,6 @@
 import { BrowserInstance, BrowserInstanceInstruction, BrowserInstanceMessage } from '@shared/types';
 import { OutgoingTransportMessage } from '@shared/types/message';
-import { TransporterMessaging } from '@main/modules/transporters';
+import { SendMessageOptions, TransporterMessaging } from '@main/modules/transporters';
 import { ClientEvents } from '@main/modules/events';
 import { Browser } from 'puppeteer-core';
 
@@ -60,7 +60,7 @@ export abstract class BaseBrowserInstanceController implements BrowserInstanceCo
     throw new Error('Method not implemented.');
   }
 
-  async postMessage(data: any, options?: { transporter?: string }) {
+  async postMessage(data: any, options?: SendMessageOptions) {
     const msg: OutgoingTransportMessage = {
       browserInstance: {
         sessionId: this.instance.sessionId,

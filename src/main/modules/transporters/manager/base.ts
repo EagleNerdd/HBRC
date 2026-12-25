@@ -34,8 +34,17 @@ export interface TransporterManager {
   getStatus(): TransporterStatus;
 }
 
+export type SendMessageOptions = {
+  transporter?: string;
+  /**
+   * Set to false to drop the message when it cannot be sent, instead of sending it again later. For messages that a
+   * newer one replaces anyway: a retried one could arrive after it
+   */
+  retry?: boolean;
+};
+
 export interface TransporterMessaging {
-  sendMessage(message: OutgoingTransportMessage, options?: { transporter?: string }): Promise<void>;
+  sendMessage(message: OutgoingTransportMessage, options?: SendMessageOptions): Promise<void>;
   onMessageReceived(cb: (message: IncomingTransportMessage) => Promise<void>): void;
 }
 

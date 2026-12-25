@@ -3,7 +3,7 @@ import { readdir, rename } from 'fs/promises';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { Queue as BaseFileQueue } from 'file-queue';
-import { OnMessageCallback, Queue } from '@shared/queue';
+import { OnMessageCallback, Queue, QueuePushOptions } from '@shared/queue';
 import { sleep } from '@shared/utils/time';
 import { createLogger, Logger } from '@main/logging';
 
@@ -122,6 +122,11 @@ export class FileQueue implements Queue {
           await commit();
           this.messageRequeueMap.delete(msgId);
         } catch (e) {
+          if (data.retry === false) {
+            this.logger.warn('message dropped, it is not retried', { error: e?.message ?? e, data });
+            await commit();
+            continue;
+          }
           const retryData = this.messageRequeueMap.get(msgId) ?? { retryCount: 0 };
           retryData.error = e;
           const shouldRequeue = this.messageMaxRequeueNumber < 0 || retryData.retryCount < this.messageMaxRequeueNumber;
@@ -207,13 +212,14 @@ export class FileQueue implements Queue {
     });
   }
 
-  async push(data: any) {
+  async push(data: any, options?: QueuePushOptions) {
     if (!this.baseQueue) {
       throw new Error('Queue not started');
     }
     const storeData = {
       msgId: randomUUID().toString(),
       data,
+      ...(options?.retry === false ? { retry: false } : {}),
     };
     await new Promise((resolve, reject) => {
       this.baseQueue.push(storeData, (err: any) => {

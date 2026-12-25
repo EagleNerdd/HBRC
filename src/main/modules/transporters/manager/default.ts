@@ -1,5 +1,5 @@
 import { IncomingTransportMessage, OutgoingTransportMessage } from '@shared/types/message';
-import { BaseTransporterManager, TransporterMessaging } from './base';
+import { BaseTransporterManager, SendMessageOptions, TransporterMessaging } from './base';
 import { Queue } from '@shared/queue/base';
 import { FileQueue } from '@main/modules/queue';
 import { ClientEvents } from '@main/modules/events';
@@ -8,6 +8,11 @@ import { getDataPath } from '@main/utils';
 const DEFAULT_TRANSPORTER = 'default';
 
 type CttQueueItem = { message: OutgoingTransportMessage; transporter?: string };
+
+// The app sends its current state again each time the default transporter connects, so these are never retried: an
+// old one that arrives after a newer one would overwrite it (for example with the URL of a closed tunnel)
+const isStateSnapshot = (message: OutgoingTransportMessage) =>
+  !!message.agent || message.instanceManager?.action === 'listInstance';
 
 export class DefaultTransporterManager extends BaseTransporterManager implements TransporterMessaging {
   private ttcMessagesQueue: Queue; // TransporterToController: this queue pass message from transporter to controller
@@ -32,20 +37,21 @@ export class DefaultTransporterManager extends BaseTransporterManager implements
     });
   }
 
-  async sendMessage(message: OutgoingTransportMessage, options?: { transporter?: string }): Promise<void> {
-    await this.pushToTransporterQueue(options?.transporter ?? DEFAULT_TRANSPORTER, message);
+  async sendMessage(message: OutgoingTransportMessage, options?: SendMessageOptions): Promise<void> {
+    const retry = options?.retry !== false && !isStateSnapshot(message);
+    await this.pushToTransporterQueue(options?.transporter ?? DEFAULT_TRANSPORTER, message, retry);
   }
 
   onMessageReceived(cb: (message: IncomingTransportMessage) => Promise<void>): void {
     this.ttcMessagesQueue.onMessage(cb);
   }
 
-  private async pushToTransporterQueue(name: string, message: OutgoingTransportMessage) {
+  private async pushToTransporterQueue(name: string, message: OutgoingTransportMessage, retry = true) {
     const queue = this.cttMessagesQueues.get(name);
     if (!queue) {
       throw new Error(`Not found transporter: ${name}`);
     }
-    await queue.push({ message, transporter: name } as CttQueueItem);
+    await queue.push({ message, transporter: name } as CttQueueItem, { retry });
   }
 
   private async startTransporterQueue(name: string) {
@@ -79,6 +85,8 @@ export class DefaultTransporterManager extends BaseTransporterManager implements
       await this.startTransporterQueue(name);
     }
     this.legacyCttMessagesQueue.onMessage(async (data: CttQueueItem) => {
+      // Left by an earlier run, so older than the state sent when the transporter connects
+      if (isStateSnapshot(data.message)) return;
       await this.pushToTransporterQueue(data.transporter ?? DEFAULT_TRANSPORTER, data.message);
     });
     this.ttcMessagesQueue.start();
