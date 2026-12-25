@@ -4,6 +4,7 @@ import { TransporterMessaging } from '@main/modules/transporters';
 import { ClientEvents } from '@main/modules/events';
 import { getDataPath, getLatestUserAgent } from '@main/utils';
 import { randomString } from '@shared/utils/random';
+import { InstanceCloseReason } from './base';
 import { BasePuppeteerInstanceController, PuppeteerInstanceController } from './puppeteer';
 import { writeFileAtomic } from '@main/modules/storages/atomicFile';
 import { mkdir, readFile, rename } from 'fs/promises';
@@ -13,10 +14,12 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
   public static readonly SaveSessionInterval = 300_000;
 
   static singletonBrowsers: Map<string, Browser> = new Map();
+  // Instances that open at the same time wait for the same browser instead of launching one each
+  private static launchingBrowsers: Map<string, Promise<Browser>> = new Map();
   private static browserUsers: Map<Browser, number> = new Map();
   protected _browser?: Browser;
   protected dataFilePath?: string;
-  private readonly _onClose: () => void;
+  private readonly _onClose: (reason: InstanceCloseReason) => void;
   private _saveSessionInterval: NodeJS.Timeout;
   // Saving before the saved session is back in the context would overwrite the file with a partial session
   private sessionRestored = false;
@@ -31,7 +34,7 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
     private options?: {
       identifier?: string;
       userAgent?: string;
-      onClose?: () => void;
+      onClose?: (reason: InstanceCloseReason) => void;
     }
   ) {
     super(instance, transporterMessaging, events, page, context);
@@ -46,16 +49,27 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
     const singletonKey = headless ? 'headless' : 'default';
     let browser = this.singletonBrowsers.get(singletonKey);
     if (!browser) {
-      const { browser: launched } = await PuppeteerInstanceController.launchBrowser(headless);
-      this.singletonBrowsers.set(singletonKey, launched);
-      launched.on('disconnected', () => {
-        if (this.singletonBrowsers.get(singletonKey) === launched) {
-          this.singletonBrowsers.delete(singletonKey);
-        }
-      });
-      browser = launched;
+      let launching = this.launchingBrowsers.get(singletonKey);
+      if (!launching) {
+        launching = this.launchSingletonBrowser(singletonKey, headless).finally(() =>
+          this.launchingBrowsers.delete(singletonKey)
+        );
+        this.launchingBrowsers.set(singletonKey, launching);
+      }
+      browser = await launching;
     }
     this.browserUsers.set(browser, (this.browserUsers.get(browser) ?? 0) + 1);
+    return browser;
+  }
+
+  private static async launchSingletonBrowser(singletonKey: string, headless: boolean) {
+    const { browser } = await PuppeteerInstanceController.launchBrowser(headless);
+    this.singletonBrowsers.set(singletonKey, browser);
+    browser.on('disconnected', () => {
+      if (this.singletonBrowsers.get(singletonKey) === browser) {
+        this.singletonBrowsers.delete(singletonKey);
+      }
+    });
     return browser;
   }
 
@@ -95,7 +109,8 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
       if (!headless) {
         const pages = await browser.defaultBrowserContext().pages();
         for (const page of pages) {
-          await page.close();
+          // Another instance that opens at the same time may close it first
+          await page.close().catch(() => undefined);
         }
       }
 
@@ -122,7 +137,7 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
     options?: {
       show?: boolean;
       identifier?: string;
-      onClose?: () => void;
+      onClose?: (reason: InstanceCloseReason) => void;
     }
   ): Promise<SinglePuppeteerInstanceController> {
     const { show, identifier = instance.sessionId || randomString(30), onClose } = options || {};
@@ -142,7 +157,7 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
       context,
       opts
     );
-    controller.watchClose(browser, page, onClose);
+    controller.watchClose(browser, page, headless, onClose);
     await controller.postInstanceUpdated({ headless });
     return controller;
   }
@@ -158,8 +173,9 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
       this._browser = browser;
       this.browser = context;
       this.page = page;
-      this.watchClose(browser, page, this._onClose);
+      this.watchClose(browser, page, headless, this._onClose);
       await this.init();
+      this.assertBrowserConnected(browser);
       await this.postInstanceUpdated({ status: 'Running' });
     } catch (e) {
       // Skip closeWindow: saving now could overwrite the session file with a half-restored session
@@ -237,7 +253,8 @@ export class SinglePuppeteerInstanceController extends BasePuppeteerInstanceCont
    * before isClosed() turns true, so a failure is the only reliable sign that the page is gone.
    */
   private async saveSessionBeforeClose() {
-    if (!this.sessionRestored) return;
+    // Nothing can be read from a browser that crashed: the last saved session stays
+    if (!this.sessionRestored || !this._browser?.connected) return;
     if (!this.page.isClosed() && !this.page.mainFrame().detached) {
       try {
         await this.saveSession(this.page);

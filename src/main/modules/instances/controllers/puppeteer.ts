@@ -1,4 +1,4 @@
-import { BaseBrowserInstanceController } from './base';
+import { BaseBrowserInstanceController, InstanceCloseReason } from './base';
 import puppeteer, { Browser, BrowserContext, Page } from 'puppeteer-core';
 import { executablePath } from 'puppeteer';
 import { BrowserInstance, BrowserInstanceInstruction, IntervalJobConfig, JobState } from '@shared/types';
@@ -10,6 +10,7 @@ import { randomString } from '@shared/utils/random';
 
 export abstract class BasePuppeteerInstanceController extends BaseBrowserInstanceController {
   public static readonly PageLoadTimeout = 300_000;
+  public static readonly BrowserExitTimeout = 5_000;
 
   protected logger: Logger;
   protected browser?: Browser | BrowserContext;
@@ -189,15 +190,61 @@ export abstract class BasePuppeteerInstanceController extends BaseBrowserInstanc
    * Call onClose when the browser or page goes away on its own.
    * closeWindow detaches these first, so closing them ourselves does not stop the instance.
    */
-  protected watchClose(browser: Browser, page: Page, onClose?: () => void) {
+  protected watchClose(
+    browser: Browser,
+    page: Page,
+    headless: boolean,
+    onClose?: (reason: InstanceCloseReason) => void
+  ) {
     this.unwatchClose();
     if (!onClose) return;
-    browser.on('disconnected', onClose);
-    page.on('close', onClose);
-    this.closeListenersDisposer = () => {
-      browser.off('disconnected', onClose);
-      page.off('close', onClose);
+    let isWatching = true;
+    const report = (reason: InstanceCloseReason) => {
+      if (!isWatching) return;
+      this.unwatchClose();
+      onClose(reason);
     };
+    // When the user closes the window or quits the browser, the page closes first. A browser that crashes or is killed
+    // only disconnects
+    const onPageClose = () => report('closed');
+    const onDisconnected = async () => report(await this.getDisconnectReason(browser, headless));
+    browser.on('disconnected', onDisconnected);
+    page.on('close', onPageClose);
+    this.closeListenersDisposer = () => {
+      isWatching = false;
+      browser.off('disconnected', onDisconnected);
+      page.off('close', onPageClose);
+    };
+  }
+
+  private async getDisconnectReason(browser: Browser, headless: boolean): Promise<InstanceCloseReason> {
+    const browserProcess = browser.process();
+    if (!browserProcess) return 'crashed';
+    const hasExited = () => browserProcess.exitCode !== null || browserProcess.signalCode !== null;
+    if (!hasExited()) {
+      // The connection drops just before the process ends
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, BasePuppeteerInstanceController.BrowserExitTimeout);
+        browserProcess.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+    if (!hasExited()) {
+      // Cannot be used any more, and would keep the profile folder locked
+      browserProcess.kill('SIGKILL');
+      return 'crashed';
+    }
+    // A headless browser has no window the user could close
+    return !headless && browserProcess.exitCode === 0 ? 'closed' : 'crashed';
+  }
+
+  /** init() only logs the errors of the init instructions, so it does not fail when the browser is gone meanwhile */
+  protected assertBrowserConnected(browser: Browser) {
+    if (!browser.connected) {
+      throw new Error('The browser closed while the instance was opening');
+    }
   }
 
   protected unwatchClose() {
@@ -226,7 +273,7 @@ export abstract class BasePuppeteerInstanceController extends BaseBrowserInstanc
 }
 
 export class PuppeteerInstanceController extends BasePuppeteerInstanceController {
-  private readonly _onClose: () => void;
+  private readonly _onClose: (reason: InstanceCloseReason) => void;
 
   constructor(
     instance: BrowserInstance,
@@ -237,7 +284,7 @@ export class PuppeteerInstanceController extends BasePuppeteerInstanceController
     private options?: {
       identifier?: string;
       userAgent?: string;
-      onClose?: () => void;
+      onClose?: (reason: InstanceCloseReason) => void;
     }
   ) {
     super(instance, transporterMessaging, events, page, browser);
@@ -314,7 +361,7 @@ export class PuppeteerInstanceController extends BasePuppeteerInstanceController
     options?: {
       show?: boolean;
       identifier?: string;
-      onClose?: () => void;
+      onClose?: (reason: InstanceCloseReason) => void;
     }
   ): Promise<PuppeteerInstanceController> {
     const { show, identifier = instance.sessionId || randomString(30), onClose } = options || {};
@@ -333,7 +380,7 @@ export class PuppeteerInstanceController extends BasePuppeteerInstanceController
       browser,
       opts
     );
-    controller.watchClose(browser, page, onClose);
+    controller.watchClose(browser, page, headless, onClose);
     await controller.postInstanceUpdated({ headless });
     return controller;
   }
@@ -349,8 +396,9 @@ export class PuppeteerInstanceController extends BasePuppeteerInstanceController
       );
       this.browser = browser;
       this.page = page;
-      this.watchClose(browser, page, this._onClose);
+      this.watchClose(browser, page, headless, this._onClose);
       await this.init();
+      this.assertBrowserConnected(browser);
       await this.postInstanceUpdated({ status: 'Running' });
     } catch (e) {
       await this.closeWindow();

@@ -4,6 +4,9 @@ import { SendMessageOptions, TransporterMessaging } from '@main/modules/transpor
 import { ClientEvents } from '@main/modules/events';
 import { Browser } from 'puppeteer-core';
 
+/** closed: by the user, or by the page itself. crashed: the browser of the instance is gone without being closed */
+export type InstanceCloseReason = 'closed' | 'crashed';
+
 export interface BrowserInstanceController {
   browserEval(code: string): Promise<any>;
 

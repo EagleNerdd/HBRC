@@ -3,6 +3,7 @@ import { BrowserWindow } from 'electron';
 import { BrowserInstance } from '@shared/types';
 import { ClientEvents } from '@main/modules/events';
 import { TransporterMessaging } from '@main/modules/transporters';
+import { InstanceCloseReason } from './base';
 import { BasePuppeteerInstanceController } from './puppeteer';
 import { getLatestUserAgent, isAppQuitting, isDebugging } from '@main/utils';
 import { randomString } from '@shared/utils/random';
@@ -20,16 +21,16 @@ export class ElectronInstanceController extends BasePuppeteerInstanceController 
     clientEvents: ClientEvents,
     page: Page,
     private window: BrowserWindow,
-    onClose?: () => void,
+    onClose?: (reason: InstanceCloseReason) => void,
     private appBrowser?: Browser
   ) {
     super(instance, transporterMessaging, clientEvents, page);
     this.onCloseCallback = () => {
-      onClose?.();
+      onClose?.('closed');
       this.tryDestroyWindow();
     };
     this.renderProcessGoneListener = () => {
-      onClose?.();
+      onClose?.('closed');
       this.tryDestroyWindow();
     };
     window.on('closed', this.onCloseCallback);
@@ -45,7 +46,7 @@ export class ElectronInstanceController extends BasePuppeteerInstanceController 
       show?: boolean;
       hideOnClose?: boolean;
       identifier?: string;
-      onClose?: () => void;
+      onClose?: (reason: InstanceCloseReason) => void;
     }
   ): Promise<ElectronInstanceController> {
     const { show, hideOnClose, identifier = instance.sessionId || randomString(30), onClose } = options || {};

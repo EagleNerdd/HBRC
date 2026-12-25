@@ -5,7 +5,7 @@ export type BrowserInstanceInstruction = {
   args: any[];
 };
 
-export type BrowserInstanceStatus = 'Running' | 'Stopped' | 'Starting' | 'Stopping';
+export type BrowserInstanceStatus = 'Running' | 'Stopped' | 'Starting' | 'Stopping' | 'Restarting';
 
 export type BrowserInstanceType = 'electron' | 'puppeteer' | 'single-puppeteer';
 
@@ -43,6 +43,10 @@ export type BrowserInstance = {
   attributes?: Record<string, string | string[]>;
   attributePresets?: BrowserInstanceAttributePreset[];
   headless?: boolean;
+  /** Why the instance is in this status, when it did not get there on its own or by the user */
+  statusReason?: string;
+  /** The next try to open the browser of the instance again, while its status is Restarting. `at` is in epoch ms */
+  restart?: { attempt: number; maxAttempts: number; at: number };
   [key: string]: any;
 };
 

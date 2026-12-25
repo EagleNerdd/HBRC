@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Button, Card, Divider, Form, Input, message, Modal, Popconfirm, Select, Space, Tag } from 'antd';
+import { Button, Card, Divider, Form, Input, message, Modal, Popconfirm, Select, Space, Tag, Tooltip } from 'antd';
 import {
   DeleteOutlined,
   EditOutlined,
@@ -333,6 +333,25 @@ export default function BrowserInstanceComponent({
         />
       );
     }
+  } else if (status === 'Restarting') {
+    actions.push(
+      <PauseCircleOutlined
+        style={{ color: 'orange' }}
+        key="stop"
+        title="Stop"
+        onClick={() => {
+          stopInstance.mutate(sessionId);
+        }}
+      />,
+      <PlayCircleOutlined
+        style={{ color: 'green' }}
+        key="openNow"
+        title="Open now"
+        onClick={() => {
+          startInstance.mutate(sessionId);
+        }}
+      />
+    );
   } else if (status === 'Stopped') {
     actions.push(
       <PlayCircleOutlined
@@ -353,9 +372,17 @@ export default function BrowserInstanceComponent({
     statusColor = 'green';
   } else if (status === 'Stopped') {
     statusColor = 'red';
-  } else if (status === 'Starting' || status === 'Stopping') {
+  } else if (status === 'Starting' || status === 'Stopping' || status === 'Restarting') {
     statusColor = 'orange';
   }
+
+  const getStatusTooltip = () => {
+    const { statusReason, restart } = instance;
+    if (!statusReason) return undefined;
+    if (!restart) return `${statusReason}.`;
+    const time = new Date(restart.at).toLocaleTimeString();
+    return `${statusReason}. Opening it again at ${time} (try ${restart.attempt} of ${restart.maxAttempts}).`;
+  };
 
   const renderInstanceMessage = () => {
     if (!instanceMessage || status !== 'Running') return null;
@@ -374,7 +401,9 @@ export default function BrowserInstanceComponent({
         description={
           <div>
             <div>
-              <Tag color={statusColor}>{status}</Tag>
+              <Tooltip title={getStatusTooltip()}>
+                <Tag color={statusColor}>{status}</Tag>
+              </Tooltip>
               {instance.type != 'electron' && (
                 <Tag color="purple">{BrowserInstanceNames[instance.type] ?? instance.type}</Tag>
               )}

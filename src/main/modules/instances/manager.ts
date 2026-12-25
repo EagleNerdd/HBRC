@@ -1,15 +1,17 @@
 import { FSDB } from 'file-system-db';
 import { AppError, InvalidError, NotFoundError } from '@shared/errors';
 import { BrowserInstanceController } from './controllers';
+import { InstanceCloseReason } from './controllers/base';
 import { Browser } from 'puppeteer-core';
 import { BrowserInstance, BrowserInstanceStatus, BrowserInstanceType } from '@shared/types';
 import { IncomingTransportMessage, OutgoingTransportMessage } from '@shared/types/message';
 import { createLogger, Logger } from '@main/logging';
 import { ClientEvents } from '../events';
 import { TransporterMessaging } from '../transporters';
-import { getDataPath } from '@main/utils';
+import { getDataPath, isAppQuitting } from '@main/utils';
 import { ENVIRONMENT } from '@shared/constants';
 import { createInstanceController } from './controllers/factory';
+import { InstanceRestarter } from './restarter';
 
 class BrowserInstanceManager {
   private db: FSDB;
@@ -19,8 +21,13 @@ class BrowserInstanceManager {
     {
       status?: BrowserInstanceStatus;
       headless?: boolean;
+      statusReason?: string;
+      restart?: BrowserInstance['restart'];
     }
   >();
+  // Instances whose browser is opening, and whether it crashed meanwhile
+  private openingMap = new Map<string, { hasCrashed: boolean }>();
+  private restarter: InstanceRestarter;
   private logger: Logger;
   private browser?: Browser;
 
@@ -29,6 +36,24 @@ class BrowserInstanceManager {
     private readonly clientEvents: ClientEvents
   ) {
     this.logger = createLogger('browserInstanceManager');
+    this.restarter = new InstanceRestarter({
+      cleanUp: async (sessionId) => {
+        await this.getController(sessionId)?.destroy();
+      },
+      open: (sessionId) => this.reopenInstance(sessionId),
+      close: (sessionId) => this.stopInstance(sessionId),
+      onWaiting: (sessionId, restart) =>
+        this.emitInstanceUpdatedEvent(sessionId, {
+          status: 'Restarting',
+          statusReason: 'The browser closed unexpectedly',
+          restart,
+        }),
+      onGiveUp: (sessionId, tries) =>
+        this.emitInstanceUpdatedEvent(sessionId, {
+          status: 'Stopped',
+          statusReason: `The browser closed unexpectedly and could not be kept open after ${tries} tries`,
+        }),
+    });
   }
 
   async init(browser: Browser) {
@@ -40,7 +65,8 @@ class BrowserInstanceManager {
     this.clientEvents.onInstanceUpdated.listen(({ sessionId, updated }) => {
       let data = this.instanceRuntimeStateMap.get(sessionId) ?? {};
       if (updated.status) {
-        data = { ...data, status: updated.status };
+        const { status, statusReason, restart } = updated;
+        data = { ...data, status, statusReason, restart };
       }
       if (typeof updated.headless !== 'undefined') {
         data = { ...data, headless: updated.headless };
@@ -107,6 +133,8 @@ class BrowserInstanceManager {
     const data = this.instanceRuntimeStateMap.get(bi.sessionId);
     bi.status = data?.status || 'Stopped';
     bi.headless = data?.headless;
+    bi.statusReason = data?.statusReason;
+    bi.restart = data?.restart;
     return bi;
   }
 
@@ -132,7 +160,10 @@ class BrowserInstanceManager {
       } catch (e) {
         if (!isCurrent()) return;
         if (!isLive(sessionId, controller)) continue;
-        this.logger.error('Instance could not move to the new browser connection, stopping it', { sessionId, error: e });
+        this.logger.error('Instance could not move to the new browser connection, stopping it', {
+          sessionId,
+          error: e,
+        });
         await this.stopInstance(sessionId).catch((err) => this.logger.error('stopInstance', { sessionId, err }));
       }
     }
@@ -158,13 +189,13 @@ class BrowserInstanceManager {
     if (!instance) {
       throw new Error(`Instance not found: ${sessionId}`);
     }
-    await this.loadInstanceWindowPage(instance);
+    await this.openInstance(instance);
   }
 
   async startAllInstances() {
     const instances = await this.getInstances();
     for (const instance of instances) {
-      await this.loadInstanceWindowPage(instance);
+      await this.openInstance(instance);
     }
   }
 
@@ -175,11 +206,71 @@ class BrowserInstanceManager {
     }
   }
 
+  private async openInstance(bi: BrowserInstance) {
+    const { sessionId } = bi;
+    if (this.restarter.isWaiting(sessionId)) {
+      return await this.restarter.tryNow(sessionId);
+    }
+    // A try that was cancelled closes its browser at the end: opening before that would lose the new one
+    await this.restarter.getRunningTry(sessionId)?.catch(() => undefined);
+    this.restarter.cancel(sessionId);
+    await this.loadInstanceWindowPage(bi);
+  }
+
+  /** Opens the browser of an instance that crashed, in a window only if it had one */
+  private async reopenInstance(sessionId: string) {
+    const controller = this.getController(sessionId);
+    if (!controller?.showWindow || !controller.hideWindow || isAppQuitting()) {
+      throw new Error(`Instance cannot be opened again: ${sessionId}`);
+    }
+    const hasWindow = this.instanceRuntimeStateMap.get(sessionId)?.headless === false;
+    await this.watchOpening(sessionId, () => (hasWindow ? controller.showWindow() : controller.hideWindow()), {
+      stopOnCrash: false,
+    });
+  }
+
+  /**
+   * Fails when the browser crashes while the instance opens, which does not always make `open` fail. The user sees the
+   * failure of what they opened themselves, so with stopOnCrash the instance stays stopped then
+   */
+  private async watchOpening(sessionId: string, open: () => Promise<void>, { stopOnCrash = true } = {}) {
+    const opening = { hasCrashed: false };
+    this.openingMap.set(sessionId, opening);
+    try {
+      await open();
+      if (opening.hasCrashed) {
+        throw new Error('The browser closed unexpectedly while the instance was opening');
+      }
+    } catch (e) {
+      if (opening.hasCrashed && stopOnCrash) await this.stopInstance(sessionId);
+      throw e;
+    } finally {
+      if (this.openingMap.get(sessionId) === opening) this.openingMap.delete(sessionId);
+    }
+  }
+
+  private async onInstanceClosed(sessionId: string, reason: InstanceCloseReason) {
+    // Quitting closes the browsers too
+    if (reason === 'crashed' && isAppQuitting()) return;
+    const opening = this.openingMap.get(sessionId);
+    if (reason === 'crashed' && opening) {
+      opening.hasCrashed = true;
+      return;
+    }
+    if (reason === 'crashed' && this.db.has(sessionId)) {
+      this.logger.warn('The browser of the instance closed unexpectedly', { sessionId });
+      await this.restarter.handleCrash(sessionId);
+      return;
+    }
+    await this.stopInstance(sessionId);
+  }
+
   private emitInstanceUpdatedEvent(sessionId: string, updated: Partial<BrowserInstance>) {
     this.clientEvents.onInstanceUpdated.emit({ sessionId, updated });
   }
 
   async stopInstance(sessionId: string) {
+    this.restarter.cancel(sessionId);
     this.emitInstanceUpdatedEvent(sessionId, { status: 'Stopping' });
     const controller = this.getController(sessionId);
     if (controller) {
@@ -206,6 +297,7 @@ class BrowserInstanceManager {
   }
 
   async removeInstance(sessionId: string) {
+    this.restarter.cancel(sessionId);
     this.db.delete(sessionId);
     await this.pushMessageToTransporter('removeInstance', { instance: { sessionId } });
   }
@@ -222,21 +314,22 @@ class BrowserInstanceManager {
 
   async pushListInstanceMessage() {
     await this.pushMessageToTransporter('listInstance', {
-      instances: await this.getInstances(),
+      // Only for the app's own screen
+      instances: (await this.getInstances()).map(({ statusReason, restart, ...instance }) => instance),
     });
   }
 
   async showInstanceWindow(sessionId: string) {
     const controller = this.getController(sessionId);
     if (controller?.showWindow) {
-      await controller.showWindow();
+      await this.watchOpening(sessionId, () => controller.showWindow());
     }
   }
 
   async hideInstanceWindow(sessionId: string) {
     const controller = this.getController(sessionId);
     if (controller?.hideWindow) {
-      await controller.hideWindow();
+      await this.watchOpening(sessionId, () => controller.hideWindow());
     }
   }
 
@@ -252,7 +345,7 @@ class BrowserInstanceManager {
     } else {
       this.logger.debug('Instance controller already exists', { sessionId: bi.sessionId });
       const instance = this.channelControllerMap.get(bi.sessionId);
-      await instance.showWindow();
+      await this.watchOpening(bi.sessionId, () => instance.showWindow());
     }
     this.logger.debug('loadInstanceWindowPage', bi);
   }
@@ -268,13 +361,16 @@ class BrowserInstanceManager {
     if (!this.browser) {
       throw new Error('Browser not initialized');
     }
-    const onClose = () => this.stopInstance(bi.sessionId);
+    const onClose = (reason: InstanceCloseReason) =>
+      this.onInstanceClosed(bi.sessionId, reason).catch((e) =>
+        this.logger.error('onInstanceClosed', { sessionId: bi.sessionId, reason, error: e })
+      );
     const controller = await createInstanceController(this.browser, bi, this.transporterMessaging, this.clientEvents, {
       ...options,
       onClose,
     });
     this.channelControllerMap.set(bi.sessionId, controller);
-    await controller.init();
+    await this.watchOpening(bi.sessionId, () => controller.init());
     this.emitInstanceUpdatedEvent(bi.sessionId, { status: 'Running' });
     return controller;
   }

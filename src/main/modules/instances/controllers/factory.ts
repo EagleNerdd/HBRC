@@ -5,7 +5,7 @@ import { Browser } from 'puppeteer-core';
 import { PuppeteerInstanceController } from './puppeteer';
 import { createLogger } from '@main/logging';
 import { ElectronInstanceController } from './electron';
-import { BrowserInstanceController } from './base';
+import { BrowserInstanceController, InstanceCloseReason } from './base';
 import { SinglePuppeteerInstanceController } from './single-puppeteer';
 
 const logger = createLogger('instance-controller-factory');
@@ -19,7 +19,7 @@ export const createInstanceController = async (
     show?: boolean;
     hideOnClose?: boolean;
     identifier?: string;
-    onClose?: () => void;
+    onClose?: (reason: InstanceCloseReason) => void;
   },
 ): Promise<BrowserInstanceController> => {
   logger.info(`Creating instance controller for type: ${bi.type} (show=${options.show}, identifier=${options.identifier})`);
