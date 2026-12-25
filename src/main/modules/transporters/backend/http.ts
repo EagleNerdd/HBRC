@@ -1,5 +1,12 @@
 import axios, { AxiosInstance } from 'axios';
-import { BaseTransporter, BaseTransporterOptions } from './base';
+import https from 'https';
+import { allowInsecureTls, BaseTransporter, BaseTransporterOptions } from './base';
+
+// Keep-alive settings of Node's globalAgent (used when TLS is verified): without them every POST opens a new
+// connection and looks the host up again. The idle timeout drops a pooled socket before the server closes it
+const httpsAgent = allowInsecureTls
+  ? new https.Agent({ rejectUnauthorized: false, keepAlive: true, scheduling: 'lifo', timeout: 5000 })
+  : undefined;
 
 const DEFAULT_TIMEOUT_SECONDS = 30;
 
@@ -36,6 +43,7 @@ export class HttpTransporter extends BaseTransporter {
         params: options.puller.params,
         headers: options.puller.headers,
         timeout,
+        httpsAgent,
       });
     }
     if (options.pusher) {
@@ -44,6 +52,7 @@ export class HttpTransporter extends BaseTransporter {
         params: options.pusher.params,
         headers: options.pusher.headers,
         timeout,
+        httpsAgent,
       });
     }
   }
