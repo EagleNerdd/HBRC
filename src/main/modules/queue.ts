@@ -8,6 +8,7 @@ import { sleep } from '@shared/utils/time';
 import { createLogger, Logger } from '@main/logging';
 
 const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
+const MISSED_MESSAGES_CHECK_INTERVAL_MS = 5_000;
 
 export class FileQueue implements Queue {
   private baseQueue?: BaseFileQueue;
@@ -18,6 +19,7 @@ export class FileQueue implements Queue {
   private running = false;
   // The processing loop can outlive stop(): it only ends once the message or the wait it is on is over
   private isLoopActive = false;
+  private missedMessagesTimer?: NodeJS.Timeout;
   private maxRetryDelayMs = DEFAULT_MAX_RETRY_DELAY_MS;
   private recoverOnStart = false;
   private logger: Logger;
@@ -62,6 +64,8 @@ export class FileQueue implements Queue {
   /** Stops processing messages. They can still be pushed, and are processed after the next start() */
   stop(): void {
     this.running = false;
+    clearInterval(this.missedMessagesTimer);
+    this.missedMessagesTimer = undefined;
   }
 
   // file-queue keeps a message in `cur` from the moment it is taken until it is committed, and only reads `new`
@@ -94,6 +98,9 @@ export class FileQueue implements Queue {
     this.opening ??= this.open();
     await this.opening;
     if (!this.running) return;
+    if (!this.missedMessagesTimer) {
+      this.missedMessagesTimer = setInterval(() => this.checkMissedMessages(), MISSED_MESSAGES_CHECK_INTERVAL_MS);
+    }
     // A loop left from before stop() goes on by itself: a second one would process messages out of order
     if (this.isLoopActive) return;
     this.isLoopActive = true;
@@ -111,6 +118,22 @@ export class FileQueue implements Queue {
     });
     if (this.recoverOnStart) {
       await this.recoverUnfinishedMessages();
+    }
+  }
+
+  /**
+   * file-queue waits for a file system event once `new` is empty, and never looks again by itself. Such an event can be
+   * missed, which would leave a message waiting until the next one comes, so look for messages from time to time too
+   */
+  private async checkMissedMessages() {
+    try {
+      const names = await readdir(join(this.path, 'new'));
+      if (names.length && this.running) {
+        // Same as the file system event: wakes the loop up if it waits, and does nothing otherwise
+        this.baseQueue.maildir.emit('new', names);
+      }
+    } catch (e) {
+      this.logger.error('could not check for missed messages', { error: e?.message ?? e });
     }
   }
 
