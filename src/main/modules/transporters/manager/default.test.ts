@@ -23,8 +23,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers();
-  const { cttMessagesQueues, ttcMessagesQueue } = manager as any;
-  await closeQueues([...cttMessagesQueues.values(), ttcMessagesQueue]);
+  const { cttMessagesQueues, ttcMessagesQueue, legacyCttMessagesQueue } = manager as any;
+  await closeQueues([...cttMessagesQueues.values(), ttcMessagesQueue, legacyCttMessagesQueue]);
   await rm(dataPath, { recursive: true, force: true, maxRetries: 5 });
 });
 
