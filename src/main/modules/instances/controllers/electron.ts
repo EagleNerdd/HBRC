@@ -58,6 +58,9 @@ export class ElectronInstanceController extends BasePuppeteerInstanceController 
         partition: `persist:${identifier}`,
         allowRunningInsecureContent: true,
         webSecurity: false,
+        // Instances work in the background: otherwise the timers of a page whose window is hidden, or behind another
+        // one, run as rarely as once a minute
+        backgroundThrottling: false,
       },
     });
 
