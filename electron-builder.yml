@@ -9,6 +9,9 @@ directories:
 files:
   - '!**/.vscode/*'
   - '!src/*'
+  # Written by the app when it runs from source: sessions, messages and logs of the developer
+  - '!out/{data,logs}/**'
+  - '!{dist,localNotes}/**'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!{.eslintignore,.eslintrc.cjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
