@@ -46,7 +46,19 @@ function waitForPreviousDevInstance() {
   }
 }
 
+// Asks the running app to quit, which lets it save its sessions first. The installer uses it (build/installer.nsh)
+const QUIT_SWITCH = '--quit';
+// Tells the installer that the running app got the request: versions that do not know the switch exit with 0
+const QUIT_REQUESTED_EXIT_CODE = 10;
+
+export const isQuitRequest = (argv: string[]) => argv.includes(QUIT_SWITCH);
+
 export function makeAppWithSingleInstanceLock(fn: () => void) {
+  if (isQuitRequest(process.argv)) {
+    // Asking for the lock is what sends the request to the app that holds it. Without one, there is nothing to quit
+    app.exit(app.requestSingleInstanceLock() ? 0 : QUIT_REQUESTED_EXIT_CODE);
+    return;
+  }
   if (!app.isPackaged) {
     waitForPreviousDevInstance();
   }

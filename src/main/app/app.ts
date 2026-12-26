@@ -7,7 +7,7 @@ import getPort from 'get-port';
 import retry from 'async-retry';
 import puppeteer, { Browser } from 'puppeteer-core';
 
-import { makeAppSetup } from '../factories';
+import { isQuitRequest, makeAppSetup } from '../factories';
 import { MainWindow } from '../windows';
 import { showMainWindow } from '../windows/Main/hide';
 import { registerIPCs } from '../ipcs';
@@ -394,7 +394,9 @@ class Application implements HBRCApplication {
     });
     this.mainWindow = mainWindow;
     // Starting the app again, or clicking its icon in the macOS dock, brings back a window that was hidden
-    this.eApp.on('second-instance', () => showMainWindow(mainWindow));
+    this.eApp.on('second-instance', (_, argv) =>
+      isQuitRequest(argv) ? this.eApp.quit() : showMainWindow(mainWindow)
+    );
     this.eApp.on('activate', () => showMainWindow(mainWindow));
     this.initEventListeners();
   }
