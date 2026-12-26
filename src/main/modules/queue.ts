@@ -122,9 +122,25 @@ export class FileQueue implements Queue {
         resolve(q);
       });
     });
+    this.handleFolderReadErrors();
     if (this.recoverOnStart) {
       await this.recoverUnfinishedMessages();
     }
+  }
+
+  /**
+   * file-queue ignores a failed read of `new` (an antivirus can hold the folder for a moment) and then throws where
+   * nothing can catch it, which also ends the processing loop. Report no messages instead: the loop waits, and
+   * checkMissedMessages() wakes it up once the folder can be read again
+   */
+  private handleFolderReadErrors() {
+    const maildir = this.baseQueue.maildir;
+    const listNew = maildir.listNew.bind(maildir);
+    maildir.listNew = (callback: (err: any, names: string[]) => void) =>
+      listNew((err: any, names: string[]) => {
+        if (err) this.logger.error('could not read messages, trying again later', { error: err.message });
+        callback(null, err ? [] : names);
+      });
   }
 
   /**

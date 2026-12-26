@@ -2,6 +2,7 @@ import { mkdtemp, readdir, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sleep } from '@shared/utils/time';
 import { FileQueue } from './queue';
 import { closeQueues } from './queue.testHelper';
 
@@ -106,4 +107,19 @@ describe('FileQueue ttlSeconds', () => {
     await waitUntilEmpty();
     expect([...received].sort()).toEqual(values.map(String).sort());
   });
+
+  it('goes on after the folder could not be read for a moment', async () => {
+    const queue = await openQueue();
+    const { maildir } = (queue as any).baseQueue;
+    const fs = maildir.fs;
+    const readdir = vi.fn((_path: string, callback: any) => setImmediate(() => callback(new Error('EPERM'))));
+    maildir.fs = { ...fs, readdir };
+    await queue.push('message');
+    await processMessages(queue);
+    await vi.waitFor(() => expect(readdir).toHaveBeenCalled());
+    await sleep(100);
+    expect(received).toEqual([]);
+    maildir.fs = fs;
+    await vi.waitFor(() => expect(received).toEqual(['message']), { timeout: 12_000 });
+  }, 15000);
 });
