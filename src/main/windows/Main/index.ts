@@ -5,7 +5,9 @@ import { ENVIRONMENT, MenuItemId } from '@shared/constants';
 import { PRELOAD_FILE_PATH } from '@main/config';
 import { initMenuForMainWindow } from '@main/menu';
 import { HBRCApplication } from '@main/app';
-import { isDebugging } from '@main/utils';
+import { isAppQuitting, isDebugging } from '@main/utils';
+import { isReadyToQuit } from '@main/quit';
+import { askQuitOrHide } from './hide';
 
 export async function MainWindow(mainApp: HBRCApplication) {
   const mainWindow = createWindow({
@@ -38,7 +40,15 @@ export async function MainWindow(mainApp: HBRCApplication) {
     excludeMenuItemIds: [MenuItemId.SERVER, MenuItemId.MANAGE],
   });
 
-  mainWindow.on('close', () => BrowserWindow.getAllWindows().forEach((window) => window.destroy()));
+  mainWindow.on('close', (event) => {
+    if (isReadyToQuit()) {
+      BrowserWindow.getAllWindows().forEach((window) => window.destroy());
+      return;
+    }
+    // Stays open to show the progress while the app prepares to quit
+    event.preventDefault();
+    if (!isAppQuitting()) void askQuitOrHide(mainWindow);
+  });
 
   return mainWindow;
 }

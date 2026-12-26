@@ -183,4 +183,21 @@ describe('an instance whose browser crashes', { timeout: 60_000 }, () => {
     await sleep(1000);
     expect(statuses['a']).not.toContain('Restarting');
   });
+
+  it('keeps the latest session when the app quits while it runs', async () => {
+    await add('a', 'single-puppeteer');
+    await add('b', 'puppeteer');
+    for (const id of ['a', 'b']) {
+      await manager.getController(id).browserEval("document.cookie = 'login=yes; max-age=3600'");
+    }
+    const browsers = ['a', 'b'].map(browserOf);
+    isQuitting = true;
+    await manager.closeAllBeforeQuit();
+    expect(browsers.map((browser) => browser.connected)).toEqual([false, false]);
+    isQuitting = false;
+    for (const id of ['a', 'b']) {
+      await manager.startInstance(id);
+      expect(await manager.getController(id).browserEval('document.cookie')).toBe('login=yes');
+    }
+  });
 });

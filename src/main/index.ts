@@ -4,6 +4,7 @@ import { Application } from './app';
 import { initMenu } from './menu';
 import { createLogger } from './logging';
 import { isAppQuitting, setAppQuitting } from './utils';
+import { prepareBeforeQuit } from './quit';
 
 const logger = createLogger('entry');
 
@@ -34,6 +35,7 @@ app.on('web-contents-created', (_, contents) => {
 makeAppWithSingleInstanceLock(async () => {
   try {
     const hicApp = new Application(app, {});
+    prepareBeforeQuit(() => hicApp.prepareToQuit());
     initMenu(app);
     await hicApp.init();
   } catch (e) {

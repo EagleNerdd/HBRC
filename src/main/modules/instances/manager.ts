@@ -206,6 +206,20 @@ class BrowserInstanceManager {
     }
   }
 
+  /** Closes the open browsers before the app quits, which is when their latest session and cookies are saved */
+  async closeAllBeforeQuit() {
+    const sessionIds = Array.from(this.channelControllerMap.keys()).filter(
+      (sessionId) => this.instanceRuntimeStateMap.get(sessionId)?.status !== 'Stopped'
+    );
+    await Promise.all(
+      sessionIds.map((sessionId) =>
+        this.stopInstance(sessionId).catch((e) =>
+          this.logger.error('could not close the instance before quitting', { sessionId, error: e?.message ?? e })
+        )
+      )
+    );
+  }
+
   private async openInstance(bi: BrowserInstance) {
     const { sessionId } = bi;
     if (this.restarter.isWaiting(sessionId)) {

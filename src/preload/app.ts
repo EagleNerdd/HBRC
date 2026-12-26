@@ -6,6 +6,7 @@ import {
   ON_MENU_ITEM_CLICKED,
   ON_MENU_ITEM_PROCESSED,
   ON_APPLICATION_READY,
+  ON_APPLICATION_QUITTING,
   ON_SERVER_DISCONNECTED,
   ON_TRANSPORTER_STATUS_CHANGED,
   ON_INSTANCE_UPDATED,
@@ -34,6 +35,10 @@ ipcRenderer.on(ON_MENU_ITEM_PROCESSED, (_, menuItemId, data: any) => {
 
 ipcRenderer.on(ON_APPLICATION_READY, () => {
   preloadEvents.emit(PreloadEventKey.APPLICATION_READY);
+});
+
+ipcRenderer.on(ON_APPLICATION_QUITTING, () => {
+  preloadEvents.emit(PreloadEventKey.APPLICATION_QUITTING);
 });
 
 ipcRenderer.on(ON_SERVER_DISCONNECTED, () => {

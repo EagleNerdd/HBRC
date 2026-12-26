@@ -8,7 +8,7 @@ import { isAppQuitting } from '@main/utils';
 
 const singleInstanceMap = new Map<string, BrowserWindow>();
 
-function getAppIcon() {
+export function getAppIcon() {
   const appPath = app.getAppPath();
   if (process.platform === 'win32') return path.join(appPath, 'assets/icon.ico');
   if (process.platform === 'darwin') return path.join(appPath, 'assets/hbrc_icon.icns');

@@ -9,6 +9,7 @@ import puppeteer, { Browser } from 'puppeteer-core';
 
 import { makeAppSetup } from '../factories';
 import { MainWindow } from '../windows';
+import { showMainWindow } from '../windows/Main/hide';
 import { registerIPCs } from '../ipcs';
 import { TransporterManager, DefaultTransporterManager, TransporterMessaging } from '@main/modules/transporters';
 import { OutgoingTransportMessage } from '@shared/types';
@@ -26,6 +27,7 @@ import {
   ENVIRONMENT,
   MenuItemId,
   ON_APPLICATION_READY,
+  ON_APPLICATION_QUITTING,
   ON_INSTANCE_MESSAGE,
   ON_INSTANCE_UPDATED,
   ON_SERVER_DISCONNECTED,
@@ -391,7 +393,19 @@ class Application implements HBRCApplication {
       return MainWindow(this);
     });
     this.mainWindow = mainWindow;
+    // Starting the app again, or clicking its icon in the macOS dock, brings back a window that was hidden
+    this.eApp.on('second-instance', () => showMainWindow(mainWindow));
+    this.eApp.on('activate', () => showMainWindow(mainWindow));
     this.initEventListeners();
+  }
+
+  /** Runs before the app quits, whichever way it was asked to (see prepareBeforeQuit) */
+  async prepareToQuit() {
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.sendMainWindowEvent(ON_APPLICATION_QUITTING);
+      showMainWindow(this.mainWindow);
+    }
+    await this.instanceManager.closeAllBeforeQuit();
   }
 
   private initEventListeners() {
