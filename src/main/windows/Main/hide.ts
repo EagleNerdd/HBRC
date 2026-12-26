@@ -1,3 +1,4 @@
+import path from 'path';
 import { app, BrowserWindow, dialog, Menu, nativeImage, Tray } from 'electron';
 import { PLATFORM } from '@shared/constants/main';
 import { getAppIcon } from '@main/factories/windows/create';
@@ -16,9 +17,11 @@ export const showMainWindow = (window: BrowserWindow) => {
 
 // A hidden window has no taskbar button, so without this icon the user could not get back to it
 const createTray = (window: BrowserWindow) => {
-  // The macOS menu bar does not scale the icon down
-  const icon = nativeImage.createFromPath(getAppIcon());
-  tray = new Tray(PLATFORM.IS_MAC ? icon.resize({ height: 18 }) : icon);
+  // On macOS, an .icns file gives an empty image, and the menu bar does not scale the icon down
+  const icon = PLATFORM.IS_MAC
+    ? nativeImage.createFromPath(path.join(app.getAppPath(), 'assets/icon.png')).resize({ height: 18 })
+    : nativeImage.createFromPath(getAppIcon());
+  tray = new Tray(icon);
   tray.setToolTip(APP_NAME);
   tray.setContextMenu(
     Menu.buildFromTemplate([
